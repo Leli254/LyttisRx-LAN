@@ -3,8 +3,8 @@ name: Build Executables
 on:
   push:
     tags:
-      - 'v*'          # Triggers on tags like v1.0.0
-  workflow_dispatch:    # Allows manual trigger from GitHub UI
+      - 'v*'                # Triggers automatically on tags like v1.0.0, v1.0.1, etc.
+  workflow_dispatch:        # Allows manual trigger from GitHub Actions UI
 
 jobs:
   build:
@@ -21,19 +21,33 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'   # Match your dev version
+          python-version: '3.12'   # Match your local Python version
 
-      - name: Install dependencies
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          # Install PyInstaller + any extras (you can remove redundant pip install if already in requirements.txt)
           pip install pyinstaller
 
-      - name: Build with PyInstaller
-        shell: bash   # Important: ensures if/else works consistently
+      - name: Set up Node.js for frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'          # Use a stable LTS version (or match your local one)
+
+      - name: Build React frontend
         run: |
-          # Set correct separator based on OS
+          cd frontend
+          npm ci --legacy-peer-deps   # Faster & more reliable than npm install
+          npm run build
+          cd ..
+        # If your project uses yarn instead of npm, replace with:
+        # yarn install --frozen-lockfile
+        # yarn build
+
+      - name: Build with PyInstaller
+        shell: bash
+        run: |
+          # Choose correct path separator based on runner OS
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             SEP=";"
           else
@@ -53,9 +67,11 @@ jobs:
             --hidden-import fastapi \
             --hidden-import sqlalchemy \
             --hidden-import pydantic_settings \
+            --hidden-import jose \
+            --hidden-import passlib \
             run_desktop.py
 
-          # Rename output files for clarity in artifacts/release
+          # Rename the output file for easier identification
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe || true
           elif [[ "${{ runner.os }}" == "Linux" ]]; then
@@ -64,16 +80,18 @@ jobs:
             mv dist/PharmacyTracker dist/PharmacyTracker-macOS || true
           fi
 
-      - name: Upload artifact
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: executable-${{ runner.os }}
           path: dist/PharmacyTracker-*
+          retention-days: 7
 
-      - name: Create Release & Upload (only on tag)
+      - name: Create GitHub Release & Upload assets (only on tag push)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/PharmacyTracker-*
           draft: false
           prerelease: false
+          generate_release_notes: true
