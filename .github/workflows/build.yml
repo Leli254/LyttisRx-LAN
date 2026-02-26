@@ -1,10 +1,13 @@
 name: Build Executables
 
+permissions:
+  contents: write           # Allows the workflow to create releases & upload assets
+
 on:
   push:
     tags:
-      - 'v*'                # Triggers automatically on tags like v1.0.0, v1.0.1, etc.
-  workflow_dispatch:        # Allows manual trigger from GitHub Actions UI
+      - 'v*'
+  workflow_dispatch:
 
 jobs:
   build:
@@ -21,7 +24,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'   # Match your local Python version
+          python-version: '3.12'
 
       - name: Install Python dependencies
         run: |
@@ -32,22 +35,18 @@ jobs:
       - name: Set up Node.js for frontend
         uses: actions/setup-node@v4
         with:
-          node-version: '20'          # Use a stable LTS version (or match your local one)
+          node-version: '20'
 
       - name: Build React frontend
         run: |
           cd frontend
-          npm ci --legacy-peer-deps   # Faster & more reliable than npm install
+          npm ci --legacy-peer-deps
           npm run build
           cd ..
-        # If your project uses yarn instead of npm, replace with:
-        # yarn install --frozen-lockfile
-        # yarn build
 
       - name: Build with PyInstaller
         shell: bash
         run: |
-          # Choose correct path separator based on runner OS
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             SEP=";"
           else
@@ -71,7 +70,6 @@ jobs:
             --hidden-import passlib \
             run_desktop.py
 
-          # Rename the output file for easier identification
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe || true
           elif [[ "${{ runner.os }}" == "Linux" ]]; then
