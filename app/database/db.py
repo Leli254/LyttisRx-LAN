@@ -1,24 +1,31 @@
-# app/database/db.py
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
-# optional, but good for Docker + long-running apps
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import StaticPool, NullPool
+from app.core.config import settings
 
-# Connection string for Postgres running in Docker Compose
-# - Host: 'db' (service name in docker-compose.yml)
-# - Database: pharmacy
-# - User/Password: postgres/postgres (as set in your docker-compose)
-DATABASE_URL = "postgresql+psycopg2://postgres:postgres@db:5432/pharmacy"
+# Get the URL directly from the config (which reads your .env)
+SQLALCHEMY_DATABASE_URL = settings.get_db_url()
 
-# Alternative: use environment variables (recommended for security/flexibility)
-# import os
-# DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres:postgres@db:5432/pharmacy")
+# --- INTELLIGENT ENGINE CONFIGURATION ---
+# Check if we are using SQLite by looking at the protocol string
+is_sqlite = SQLALCHEMY_DATABASE_URL.startswith("sqlite")
 
-engine = create_engine(
-    DATABASE_URL,
-    poolclass=NullPool,           # Prevents connection pooling issues in some Docker setups
-    # echo=True                   # Uncomment during debugging to see SQL queries
-)
+if is_sqlite:
+    # SQLite settings:
+    # 1. check_same_thread=False: Allows FastAPI to access the DB across different threads
+    # 2. StaticPool: Keeps the connection alive for the desktop session
+    engine = create_engine(
+        SQLALCHEMY_DATABASE_URL,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool
+    )
+else:
+    # PostgreSQL settings:
+    # Used when you eventually move to a hosted cloud database
+    engine = create_engine(
+        SQLALCHEMY_DATABASE_URL,
+        poolclass=NullPool
+    )
 
 SessionLocal = sessionmaker(
     autocommit=False,
@@ -30,10 +37,7 @@ Base = declarative_base()
 
 
 def get_db():
-    """
-    FastAPI dependency to provide a database session.
-    Automatically closes the session after the request.
-    """
+    """FastAPI dependency for database sessions."""
     db = SessionLocal()
     try:
         yield db

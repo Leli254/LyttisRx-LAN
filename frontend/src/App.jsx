@@ -25,18 +25,26 @@ import SuppliersList from "./pages/SuppliersList";
 import EditSupplier from "./pages/EditSupplier";
 import AddSupplier from "./pages/AddSupplier";
 import SalesReports from "./pages/SalesReports";
-import AdminSettings from "./pages/AdminSettings"; // Import the Admin Settings page
+import AdminSettings from "./pages/AdminSettings";
 
-// Protected Route Guard
+// Helper to safely get localStorage value
+const getLocalStorageItem = (key) => {
+    if (typeof window !== 'undefined' && window.localStorage) {
+        return localStorage.getItem(key);
+    }
+    return null;
+};
+
+// Protected Route Guard (any logged-in user)
 function ProtectedRoute({ children }) {
-    const token = localStorage.getItem("access_token");
+    const token = getLocalStorageItem("access_token");
     return token ? children : <Navigate to="/login" replace />;
 }
 
 // Admin-only Route Guard
 function AdminRoute({ children }) {
-    const token = localStorage.getItem("access_token");
-    const role = localStorage.getItem("user_role");
+    const token = getLocalStorageItem("access_token");
+    const role = getLocalStorageItem("user_role");
 
     if (!token) return <Navigate to="/login" replace />;
     if (role !== "admin") return <Navigate to="/dashboard" replace />;
@@ -44,14 +52,14 @@ function AdminRoute({ children }) {
     return children;
 }
 
+// Public-only Route Guard (redirect to dashboard if already logged in)
 function AuthRoute({ children }) {
-    const token = localStorage.getItem("access_token");
+    const token = getLocalStorageItem("access_token");
     return token ? <Navigate to="/dashboard" replace /> : children;
 }
 
 function App() {
     return (
-        /* The flex wrapper ensures the footer stays at the bottom */
         <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
             <Navbar />
 
@@ -79,17 +87,24 @@ function App() {
                     <Route path="/add-supplier" element={<ProtectedRoute><AddSupplier /></ProtectedRoute>} />
                     <Route path="/manage/suppliers" element={<ProtectedRoute><SuppliersList /></ProtectedRoute>} />
                     <Route path="/edit-supplier/:id" element={<ProtectedRoute><EditSupplier /></ProtectedRoute>} />
-                    <Route path="/dda-ledger" element={<ProtectedRoute><DDARegister /></ProtectedRoute>} />
 
-                    {/* Restricted to Admins Only */}
+                    {/* DDA Ledger - Admin only */}
                     <Route path="/dda-ledger" element={<AdminRoute><DDARegister /></AdminRoute>} />
+
+                    {/* Admin-only routes */}
                     <Route path="/checklist" element={<AdminRoute><DispensaryChecklist /></AdminRoute>} />
                     <Route path="/manage-users" element={<AdminRoute><UserManagement /></AdminRoute>} />
-
-                    {/* 🛡️ Admin Settings Route */}
                     <Route path="/admin-settings" element={<AdminRoute><AdminSettings /></AdminRoute>} />
 
-                    <Route path="*" element={localStorage.getItem("access_token") ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />} />
+                    {/* Catch-all route - redirect based on auth status */}
+                    <Route
+                        path="*"
+                        element={
+                            getLocalStorageItem("access_token")
+                                ? <Navigate to="/dashboard" replace />
+                                : <Navigate to="/login" replace />
+                        }
+                    />
                 </Routes>
             </div>
 

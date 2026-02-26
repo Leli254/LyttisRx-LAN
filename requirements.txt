@@ -16,3 +16,5 @@ httpx
 requests
 reportlab
 structlog
+pywebview
+pyinstaller

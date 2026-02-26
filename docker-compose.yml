@@ -8,9 +8,14 @@ services:
       - "8000:8000"
     volumes:
       - ./app:/app/app
-      - ./backups:/app/backups  # Store backups on your local machine
+      - ./backups:/app/backups
     env_file:
       - .env
+    environment:
+      # --- CRUCIAL ADDITION ---
+      # This tells config.py to use PostgreSQL and the settings below
+      IS_DOCKER: "true"
+      DATABASE_URL: "postgresql+psycopg2://postgres:postgres@db:5432/pharmacy"
     depends_on:
       db:
         condition: service_healthy
@@ -53,7 +58,6 @@ services:
     networks:
       - pharmacy-net
 
-  # Automated Backup Sidecar
   backup-cron:
     image: prodrigestivill/postgres-backup-local:16-alpine
     container_name: pharmacy-backup-auto
