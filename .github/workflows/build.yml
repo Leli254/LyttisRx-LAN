@@ -86,13 +86,13 @@ jobs:
           retention-days: 7
 
   release:
-    name: Create Release
+    name: Create Release & Upload Assets
     needs: build
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
 
     steps:
-      - name: Checkout code (for release notes if needed)
+      - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Download all artifacts
@@ -102,16 +102,16 @@ jobs:
           pattern: executable-*
           merge-multiple: true
 
-      - name: List downloaded files (debug)
-        run: ls -laR artifacts
+      - name: Debug - List all downloaded files
+        run: find artifacts -type f || ls -laR artifacts
 
-      - name: Create GitHub Release and upload executables
+      - name: Create Release and upload executables
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            artifacts/executable-windows/PharmacyTracker-Windows.exe
-            artifacts/executable-linux/PharmacyTracker-Linux
-            artifacts/executable-macos/PharmacyTracker-macOS
+            artifacts/PharmacyTracker-Windows.exe
+            artifacts/PharmacyTracker-Linux
+            artifacts/PharmacyTracker-macOS
           draft: false
           prerelease: false
           generate_release_notes: true
