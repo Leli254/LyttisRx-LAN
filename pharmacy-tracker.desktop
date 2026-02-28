@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Pharmacy Inventory Tracker
+Comment=Desktop application for managing pharmacy stock and sales
+Exec=/usr/bin/pharmacy-tracker
+Icon=pharmacy-tracker
+Terminal=false
+Type=Application
+Categories=Utility;Medical;
