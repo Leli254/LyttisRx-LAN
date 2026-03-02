@@ -1,7 +1,7 @@
 name: Build Executables & Packages
 
 permissions:
-  contents: write           # Required to create releases and upload release assets
+  contents: write
 
 on:
   push:
@@ -75,49 +75,19 @@ jobs:
             --collect-all argon2_cffi \
             run_desktop.py
 
-          # DEBUG: Show exactly what PyInstaller created
-          echo "Files in dist/ after PyInstaller build:"
-          ls -la dist/ || true
-
-          # Rename the binary (Linux produces no extension)
           if [[ "${{ runner.os }}" == "Windows" ]]; then
-            if [ -f "dist/PharmacyTracker.exe" ]; then
-              mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe
-              echo "Windows binary renamed"
-            else
-              echo "ERROR: dist/PharmacyTracker.exe not found"
-              exit 1
-            fi
+            mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe || true
           elif [[ "${{ runner.os }}" == "Linux" ]]; then
-            if [ -f "dist/PharmacyTracker" ]; then
-              mv dist/PharmacyTracker dist/pharmacy-tracker
-              echo "Linux binary renamed to pharmacy-tracker"
-            elif [ -f "dist/pharmacy-tracker" ]; then
-              echo "Linux binary already named pharmacy-tracker"
-            else
-              echo "ERROR: No PharmacyTracker binary found in dist/"
-              ls -la dist/
-              exit 1
-            fi
+            mv dist/PharmacyTracker dist/pharmacy-tracker || true
           else
-            if [ -f "dist/PharmacyTracker" ]; then
-              mv dist/PharmacyTracker dist/PharmacyTracker-macOS
-              echo "macOS binary renamed"
-            else
-              echo "ERROR: dist/PharmacyTracker not found on macOS"
-              exit 1
-            fi
+            mv dist/PharmacyTracker dist/PharmacyTracker-macOS || true
           fi
-
-          # DEBUG: Confirm after rename
-          echo "Files in dist/ after rename attempt:"
-          ls -la dist/ || true
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: executable-${{ runner.os }}
-          path: dist/*               # Catches EVERYTHING in dist/ - no missed files
+          path: dist/PharmacyTracker* dist/pharmacy-tracker*
           retention-days: 7
 
   package-deb:
@@ -136,7 +106,7 @@ jobs:
           name: executable-Linux
           path: artifacts
 
-      - name: Install fpm (Ruby-based packager)
+      - name: Install fpm
         run: |
           sudo apt-get update
           sudo apt-get install -y ruby ruby-dev build-essential
@@ -144,24 +114,11 @@ jobs:
 
       - name: Prepare deb structure
         run: |
-          mkdir -p deb-root/usr/bin
-          mkdir -p deb-root/usr/share/applications
-          mkdir -p deb-root/usr/share/icons/hicolor/256x256/apps
+          mkdir -p deb-root/usr/bin deb-root/usr/share/applications deb-root/usr/share/icons/hicolor/256x256/apps
 
-          # Copy binary (try both possible names)
-          if [ -f "artifacts/pharmacy-tracker" ]; then
-            cp artifacts/pharmacy-tracker deb-root/usr/bin/pharmacy-tracker
-          elif [ -f "artifacts/PharmacyTracker" ]; then
-            cp artifacts/PharmacyTracker deb-root/usr/bin/pharmacy-tracker
-          else
-            echo "ERROR: No Linux binary found in downloaded artifact"
-            ls -la artifacts/
-            exit 1
-          fi
-
+          cp artifacts/pharmacy-tracker deb-root/usr/bin/pharmacy-tracker
           chmod +x deb-root/usr/bin/pharmacy-tracker
 
-          # Desktop entry
           cat > deb-root/usr/share/applications/pharmacy-tracker.desktop << EOL
           [Desktop Entry]
           Name=Pharmacy Inventory Tracker
@@ -173,25 +130,22 @@ jobs:
           Categories=Utility;Medical;
           EOL
 
-          # Icon (if present in repo root)
           if [ -f "pharmacy-tracker.png" ]; then
             cp pharmacy-tracker.png deb-root/usr/share/icons/hicolor/256x256/apps/pharmacy-tracker.png
           fi
 
-      - name: Build .deb with fpm
+      - name: Build .deb
         run: |
           fpm \
-            -s dir \
-            -t deb \
+            -s dir -t deb \
             -n pharmacy-tracker \
             -v ${GITHUB_REF_NAME#v} \
             -C deb-root \
-            --description "Pharmacy Inventory Tracker - Desktop application for stock and sales management" \
+            --description "Pharmacy Inventory Tracker - Desktop application" \
             --maintainer "Leli <your@email.com>" \
             --url "https://github.com/Leli254/Pharmacy-Tracker-Desktop" \
             --license "MIT" \
             --deb-compression xz \
-            --deb-priority optional \
             usr
 
       - name: Upload .deb artifact
@@ -218,19 +172,18 @@ jobs:
           pattern: '*'
           merge-multiple: true
 
-      - name: Debug - List files
-        run: find artifacts -type f || ls -laR artifacts
+      - name: Debug - List downloaded files
+        run: find artifacts -type f
 
-      - name: Create Release and upload
+      - name: Create Release and upload executables
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            artifacts/executable-windows/PharmacyTracker-Windows.exe
-            artifacts/executable-macos/PharmacyTracker-macOS
-            artifacts/executable-Linux/pharmacy-tracker
-            artifacts/deb-package/pharmacy-tracker_*.deb
+            artifacts/PharmacyTracker-Windows.exe
+            artifacts/PharmacyTracker-macOS
+            artifacts/pharmacy-tracker
+            artifacts/pharmacy-tracker_*.deb
           draft: false
           prerelease: false
           generate_release_notes: true
           fail_on_unmatched_files: false
-          #
