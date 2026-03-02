@@ -75,20 +75,49 @@ jobs:
             --collect-all argon2_cffi \
             run_desktop.py
 
-          # Rename for consistency & deb friendliness
+          # DEBUG: Show exactly what PyInstaller created
+          echo "Files in dist/ after PyInstaller build:"
+          ls -la dist/ || true
+
+          # Rename the binary (Linux produces no extension)
           if [[ "${{ runner.os }}" == "Windows" ]]; then
-            mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe || true
+            if [ -f "dist/PharmacyTracker.exe" ]; then
+              mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe
+              echo "Windows binary renamed"
+            else
+              echo "ERROR: dist/PharmacyTracker.exe not found"
+              exit 1
+            fi
           elif [[ "${{ runner.os }}" == "Linux" ]]; then
-            mv dist/PharmacyTracker dist/pharmacy-tracker || true   # lowercase, no extension
+            if [ -f "dist/PharmacyTracker" ]; then
+              mv dist/PharmacyTracker dist/pharmacy-tracker
+              echo "Linux binary renamed to pharmacy-tracker"
+            elif [ -f "dist/pharmacy-tracker" ]; then
+              echo "Linux binary already named pharmacy-tracker"
+            else
+              echo "ERROR: No PharmacyTracker binary found in dist/"
+              ls -la dist/
+              exit 1
+            fi
           else
-            mv dist/PharmacyTracker dist/PharmacyTracker-macOS || true
+            if [ -f "dist/PharmacyTracker" ]; then
+              mv dist/PharmacyTracker dist/PharmacyTracker-macOS
+              echo "macOS binary renamed"
+            else
+              echo "ERROR: dist/PharmacyTracker not found on macOS"
+              exit 1
+            fi
           fi
+
+          # DEBUG: Confirm after rename
+          echo "Files in dist/ after rename attempt:"
+          ls -la dist/ || true
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: executable-${{ runner.os }}
-          path: dist/PharmacyTracker* dist/pharmacy-tracker*
+          path: dist/*               # Catches EVERYTHING in dist/ - no missed files
           retention-days: 7
 
   package-deb:
@@ -104,7 +133,7 @@ jobs:
       - name: Download Linux binary artifact
         uses: actions/download-artifact@v4
         with:
-          name: executable-Linux          # ← fixed: matches what the build job uploads on ubuntu-latest
+          name: executable-Linux
           path: artifacts
 
       - name: Install fpm (Ruby-based packager)
@@ -119,11 +148,20 @@ jobs:
           mkdir -p deb-root/usr/share/applications
           mkdir -p deb-root/usr/share/icons/hicolor/256x256/apps
 
-          # Copy binary
-          cp artifacts/pharmacy-tracker deb-root/usr/bin/pharmacy-tracker
+          # Copy binary (try both possible names)
+          if [ -f "artifacts/pharmacy-tracker" ]; then
+            cp artifacts/pharmacy-tracker deb-root/usr/bin/pharmacy-tracker
+          elif [ -f "artifacts/PharmacyTracker" ]; then
+            cp artifacts/PharmacyTracker deb-root/usr/bin/pharmacy-tracker
+          else
+            echo "ERROR: No Linux binary found in downloaded artifact"
+            ls -la artifacts/
+            exit 1
+          fi
+
           chmod +x deb-root/usr/bin/pharmacy-tracker
 
-          # Desktop file (create inline)
+          # Desktop entry
           cat > deb-root/usr/share/applications/pharmacy-tracker.desktop << EOL
           [Desktop Entry]
           Name=Pharmacy Inventory Tracker
@@ -135,7 +173,7 @@ jobs:
           Categories=Utility;Medical;
           EOL
 
-          # Icon (if you have one in repo root)
+          # Icon (if present in repo root)
           if [ -f "pharmacy-tracker.png" ]; then
             cp pharmacy-tracker.png deb-root/usr/share/icons/hicolor/256x256/apps/pharmacy-tracker.png
           fi
@@ -181,7 +219,7 @@ jobs:
           merge-multiple: true
 
       - name: Debug - List files
-        run: find artifacts -type f
+        run: find artifacts -type f || ls -laR artifacts
 
       - name: Create Release and upload
         uses: softprops/action-gh-release@v2
@@ -195,3 +233,4 @@ jobs:
           prerelease: false
           generate_release_notes: true
           fail_on_unmatched_files: false
+          #
