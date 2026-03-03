@@ -1,7 +1,7 @@
 name: Build Executables & Packages
 
 permissions:
-  contents: write
+  contents: write           # Required to create releases and upload release assets
 
 on:
   push:
@@ -75,19 +75,35 @@ jobs:
             --collect-all argon2_cffi \
             run_desktop.py
 
+          # Debug: Show exactly what PyInstaller created
+          echo "Contents of dist/ after PyInstaller:"
+          ls -la dist/ || echo "dist/ folder is empty or does not exist!"
+
+          # Attempt rename (optional / safe)
           if [[ "${{ runner.os }}" == "Windows" ]]; then
-            mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe || true
+            if [ -f "dist/PharmacyTracker.exe" ]; then
+              mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe || true
+            fi
           elif [[ "${{ runner.os }}" == "Linux" ]]; then
-            mv dist/PharmacyTracker dist/pharmacy-tracker || true
+            if [ -f "dist/PharmacyTracker" ]; then
+              mv dist/PharmacyTracker dist/pharmacy-tracker || true
+            fi
           else
-            mv dist/PharmacyTracker dist/PharmacyTracker-macOS || true
+            if [ -f "dist/PharmacyTracker" ]; then
+              mv dist/PharmacyTracker dist/PharmacyTracker-macOS || true
+            fi
           fi
+
+          # Debug: Show final dist contents after rename attempt
+          echo "Final contents of dist/ after rename attempt:"
+          ls -la dist/ || echo "dist/ still empty"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: executable-${{ runner.os }}
-          path: dist/PharmacyTracker* dist/pharmacy-tracker*
+          path: dist/*
+          if-no-files-found: warn     # Warn instead of fail if nothing found
           retention-days: 7
 
   package-deb:
@@ -116,9 +132,18 @@ jobs:
         run: |
           mkdir -p deb-root/usr/bin deb-root/usr/share/applications deb-root/usr/share/icons/hicolor/256x256/apps
 
-          cp artifacts/pharmacy-tracker deb-root/usr/bin/pharmacy-tracker
+          # Copy binary (will use renamed or original name)
+          if [ -f "artifacts/pharmacy-tracker" ]; then
+            cp artifacts/pharmacy-tracker deb-root/usr/bin/pharmacy-tracker
+          elif [ -f "artifacts/PharmacyTracker" ]; then
+            cp artifacts/PharmacyTracker deb-root/usr/bin/pharmacy-tracker
+          else
+            echo "ERROR: No Linux binary found in artifacts/"
+            exit 1
+          fi
           chmod +x deb-root/usr/bin/pharmacy-tracker
 
+          # Desktop file
           cat > deb-root/usr/share/applications/pharmacy-tracker.desktop << EOL
           [Desktop Entry]
           Name=Pharmacy Inventory Tracker
@@ -130,6 +155,7 @@ jobs:
           Categories=Utility;Medical;
           EOL
 
+          # Icon (if present)
           if [ -f "pharmacy-tracker.png" ]; then
             cp pharmacy-tracker.png deb-root/usr/share/icons/hicolor/256x256/apps/pharmacy-tracker.png
           fi
@@ -173,15 +199,16 @@ jobs:
           merge-multiple: true
 
       - name: Debug - List downloaded files
-        run: find artifacts -type f
+        run: find artifacts -type f || ls -laR artifacts
 
-      - name: Create Release and upload executables
+      - name: Create Release and upload
         uses: softprops/action-gh-release@v2
         with:
           files: |
             artifacts/PharmacyTracker-Windows.exe
             artifacts/PharmacyTracker-macOS
             artifacts/pharmacy-tracker
+            artifacts/PharmacyTracker
             artifacts/pharmacy-tracker_*.deb
           draft: false
           prerelease: false
