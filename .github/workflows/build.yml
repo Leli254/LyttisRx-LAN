@@ -53,7 +53,7 @@ jobs:
             SEP=":"
           fi
 
-          # Bundle libargon2.so.1 on Linux runners only
+          # Bundle libargon2.so.1 **only on Linux runners**
           if [[ "${{ runner.os }}" == "Linux" ]]; then
             LIB_PATH="/usr/lib/x86_64-linux-gnu/libargon2.so.1"
             if [ -f "$LIB_PATH" ]; then
@@ -61,7 +61,7 @@ jobs:
               cp "$LIB_PATH" dist/libargon2.so.1
               echo "Bundled libargon2.so.1 from $LIB_PATH into dist/"
             else
-              echo "WARNING: libargon2.so.1 not found at $LIB_PATH"
+              echo "WARNING: libargon2.so.1 not found at $LIB_PATH - argon2 may fail at runtime"
             fi
           fi
 
@@ -71,7 +71,7 @@ jobs:
             --clean \
             --name "PharmacyTracker" \
             --add-data "frontend/dist${SEP}frontend/dist" \
-            --add-binary "dist/libargon2.so.1:." \
+            $( [[ "${{ runner.os }}" == "Linux" ]] && echo "--add-binary dist/libargon2.so.1:." ) \
             --hidden-import PyQt5.sip \
             --hidden-import PyQt5.QtWebEngineWidgets \
             --hidden-import PyQt5.QtWebEngineCore \
@@ -103,7 +103,7 @@ jobs:
             --collect-all structlog \
             run_desktop.py
 
-          echo "Contents of dist/ after PyInstaller (check for libargon2.so.1 on Linux):"
+          echo "Contents of dist/ after PyInstaller:"
           ls -la dist/ || echo "dist/ empty"
 
           if [[ "${{ runner.os }}" == "Windows" ]]; then
@@ -235,4 +235,3 @@ jobs:
           prerelease: false
           generate_release_notes: true
           fail_on_unmatched_files: false
-          #
