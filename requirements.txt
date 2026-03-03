@@ -25,3 +25,6 @@ pandas>=2.0.0
 
 # Needed for PDF report generation
 reportlab>=4.0.0
+
+# Logging (structlog for structured logs)
+structlog>=25.0.0

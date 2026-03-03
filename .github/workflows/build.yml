@@ -1,7 +1,7 @@
 name: Build Executables & Packages
 
 permissions:
-  contents: write           # Required to create releases and upload release assets
+  contents: write
 
 on:
   push:
@@ -73,13 +73,24 @@ jobs:
             --hidden-import argon2_cffi \
             --hidden-import _argon2_cffi_backend \
             --collect-all argon2_cffi \
+            --hidden-import pandas \
+            --hidden-import numpy \
+            --hidden-import pandas._libs \
+            --hidden-import numpy.core._multiarray_umath \
+            --collect-all pandas \
+            --collect-all numpy \
+            --hidden-import reportlab \
+            --hidden-import reportlab.pdfgen \
+            --hidden-import reportlab.platypus \
+            --hidden-import reportlab.lib \
+            --collect-all reportlab \
+            --hidden-import structlog \
+            --collect-all structlog \
             run_desktop.py
 
-          # Debug: Show exactly what PyInstaller created
           echo "Contents of dist/ after PyInstaller:"
-          ls -la dist/ || echo "dist/ folder is empty or does not exist!"
+          ls -la dist/ || echo "dist/ empty"
 
-          # Attempt rename (optional / safe)
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             if [ -f "dist/PharmacyTracker.exe" ]; then
               mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe || true
@@ -94,8 +105,7 @@ jobs:
             fi
           fi
 
-          # Debug: Show final dist contents after rename attempt
-          echo "Final contents of dist/ after rename attempt:"
+          echo "Final dist/ contents:"
           ls -la dist/ || echo "dist/ still empty"
 
       - name: Upload build artifact
@@ -103,7 +113,7 @@ jobs:
         with:
           name: executable-${{ runner.os }}
           path: dist/*
-          if-no-files-found: warn     # Warn instead of fail if nothing found
+          if-no-files-found: warn
           retention-days: 7
 
   package-deb:
@@ -132,18 +142,16 @@ jobs:
         run: |
           mkdir -p deb-root/usr/bin deb-root/usr/share/applications deb-root/usr/share/icons/hicolor/256x256/apps
 
-          # Copy binary (will use renamed or original name)
           if [ -f "artifacts/pharmacy-tracker" ]; then
             cp artifacts/pharmacy-tracker deb-root/usr/bin/pharmacy-tracker
           elif [ -f "artifacts/PharmacyTracker" ]; then
             cp artifacts/PharmacyTracker deb-root/usr/bin/pharmacy-tracker
           else
-            echo "ERROR: No Linux binary found in artifacts/"
+            echo "ERROR: No Linux binary found"
             exit 1
           fi
           chmod +x deb-root/usr/bin/pharmacy-tracker
 
-          # Desktop file
           cat > deb-root/usr/share/applications/pharmacy-tracker.desktop << EOL
           [Desktop Entry]
           Name=Pharmacy Inventory Tracker
@@ -155,7 +163,6 @@ jobs:
           Categories=Utility;Medical;
           EOL
 
-          # Icon (if present)
           if [ -f "pharmacy-tracker.png" ]; then
             cp pharmacy-tracker.png deb-root/usr/share/icons/hicolor/256x256/apps/pharmacy-tracker.png
           fi
@@ -208,7 +215,6 @@ jobs:
             artifacts/PharmacyTracker-Windows.exe
             artifacts/PharmacyTracker-macOS
             artifacts/pharmacy-tracker
-            artifacts/PharmacyTracker
             artifacts/pharmacy-tracker_*.deb
           draft: false
           prerelease: false
