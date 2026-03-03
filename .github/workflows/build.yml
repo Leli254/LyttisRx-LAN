@@ -30,13 +30,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 libpulse0
+          sudo apt-get install -y \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+            libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 libpulse0 \
+            libpulse-mainloop-glib0 libxcb-shape0 libnss3 libxcomposite1 \
+            libxcursor1 libxi6 libxtst6 libasound2
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pyinstaller argon2-cffi 
+          # argon2-cffi for the backend, pytest helps pandas/numpy collection hooks
+          pip install pyinstaller argon2-cffi pytest
 
       - name: Set up Node.js for frontend
         uses: actions/setup-node@v4
@@ -53,19 +58,28 @@ jobs:
       - name: Build with PyInstaller
         shell: bash
         run: |
+          # The .spec file handles hidden imports and data collection
           pyinstaller --clean PharmacyTracker.spec
 
+          # Rename binaries based on OS for the final release
           if [[ "${{ runner.os }}" == "Windows" ]]; then
-            mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe || true
+            if [ -f "dist/PharmacyTracker.exe" ]; then
+              mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe || true
+            fi
           elif [[ "${{ runner.os }}" == "Linux" ]]; then
-            mv dist/PharmacyTracker dist/pharmacy-tracker || true
+            if [ -f "dist/PharmacyTracker" ]; then
+              mv dist/PharmacyTracker dist/pharmacy-tracker || true
+            fi
           else
-            mv dist/PharmacyTracker dist/PharmacyTracker-macOS || true
+            if [ -f "dist/PharmacyTracker" ]; then
+              mv dist/PharmacyTracker dist/PharmacyTracker-macOS || true
+            fi
           fi
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
+          # We use matrix.os so the name is 'executable-ubuntu-latest' for Linux
           name: executable-${{ matrix.os }}
           path: dist/*
           if-no-files-found: warn
@@ -84,6 +98,7 @@ jobs:
       - name: Download Linux binary artifact
         uses: actions/download-artifact@v4
         with:
+          # This must match the name used in the 'build' job's upload step
           name: executable-ubuntu-latest
           path: artifacts
 
@@ -96,10 +111,13 @@ jobs:
       - name: Prepare deb structure
         run: |
           mkdir -p deb-root/usr/bin deb-root/usr/share/applications deb-root/usr/share/icons/hicolor/256x256/apps
+          
+          # Check for the renamed binary from the build job
           if [ -f "artifacts/pharmacy-tracker" ]; then
             cp artifacts/pharmacy-tracker deb-root/usr/bin/pharmacy-tracker
           else
-            echo "ERROR: No Linux binary found"
+            echo "ERROR: No Linux binary found. Listing artifacts:"
+            ls -R artifacts/
             exit 1
           fi
           chmod +x deb-root/usr/bin/pharmacy-tracker
@@ -107,6 +125,7 @@ jobs:
           cat > deb-root/usr/share/applications/pharmacy-tracker.desktop << EOL
           [Desktop Entry]
           Name=Pharmacy Inventory Tracker
+          Comment=Manage pharmacy stock, sales, and alerts
           Exec=/usr/bin/pharmacy-tracker
           Icon=pharmacy-tracker
           Terminal=false
@@ -116,26 +135,49 @@ jobs:
 
       - name: Build .deb
         run: |
-          fpm -s dir -t deb -n pharmacy-tracker -v ${GITHUB_REF_NAME#v} -C deb-root usr
+          fpm \
+            -s dir -t deb \
+            -n pharmacy-tracker \
+            -v ${GITHUB_REF_NAME#v} \
+            -C deb-root \
+            --description "Pharmacy Inventory Tracker - Desktop application" \
+            --maintainer "Leli <your@email.com>" \
+            --license "MIT" \
+            usr
 
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v4
         with:
           name: deb-package
           path: pharmacy-tracker_*.deb
+          retention-days: 7
 
   release:
-    name: Create Release
+    name: Create Release & Upload Assets
     needs: [build, package-deb]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: '*'
           merge-multiple: true
-      - name: Create Release
+
+      - name: Create Release and upload
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/*
+          files: |
+            artifacts/PharmacyTracker-Windows.exe
+            artifacts/PharmacyTracker-macOS
+            artifacts/pharmacy-tracker
+            artifacts/pharmacy-tracker_*.deb
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          fail_on_unmatched_files: false
