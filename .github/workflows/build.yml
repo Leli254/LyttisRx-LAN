@@ -30,7 +30,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pyinstaller
+          pip install pyinstaller argon2-cffi-bindings  # explicit install for better compatibility
 
       - name: Set up Node.js for frontend
         uses: actions/setup-node@v4
@@ -53,10 +53,16 @@ jobs:
             SEP=":"
           fi
 
-          # For Linux runners: explicitly bundle libargon2.so so argon2-cffi can find it at runtime
+          # Explicitly bundle the native libargon2.so for Linux runners
           if [[ "${{ runner.os }}" == "Linux" ]]; then
-            mkdir -p dist
-            cp /usr/lib/x86_64-linux-gnu/libargon2.so.1 dist/libargon2.so.1 || echo "libargon2.so.1 not found - skipping"
+            LIB_PATH="/usr/lib/x86_64-linux-gnu/libargon2.so.1"
+            if [ -f "$LIB_PATH" ]; then
+              mkdir -p dist
+              cp "$LIB_PATH" dist/libargon2.so.1
+              echo "Bundled libargon2.so.1 from $LIB_PATH"
+            else
+              echo "WARNING: libargon2.so.1 not found at $LIB_PATH"
+            fi
           fi
 
           pyinstaller \
@@ -65,6 +71,7 @@ jobs:
             --clean \
             --name "PharmacyTracker" \
             --add-data "frontend/dist${SEP}frontend/dist" \
+            --add-binary "dist/libargon2.so.1:."   # place in bundle root (CFFI looks here)
             --hidden-import PyQt5.sip \
             --hidden-import PyQt5.QtWebEngineWidgets \
             --hidden-import PyQt5.QtWebEngineCore \
@@ -96,11 +103,10 @@ jobs:
             --collect-all structlog \
             run_desktop.py
 
-          # Debug: show dist contents (including bundled libargon2.so.1 on Linux)
-          echo "Contents of dist/ after PyInstaller:"
+          echo "Contents of dist/ after PyInstaller (should include libargon2.so.1 on Linux):"
           ls -la dist/ || echo "dist/ empty"
 
-          # Rename (optional / safe)
+          # Rename for consistency
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             if [ -f "dist/PharmacyTracker.exe" ]; then
               mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe || true
