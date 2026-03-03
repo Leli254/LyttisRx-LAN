@@ -53,6 +53,12 @@ jobs:
             SEP=":"
           fi
 
+          # For Linux runners: explicitly bundle libargon2.so so argon2-cffi can find it at runtime
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            mkdir -p dist
+            cp /usr/lib/x86_64-linux-gnu/libargon2.so.1 dist/libargon2.so.1 || echo "libargon2.so.1 not found - skipping"
+          fi
+
           pyinstaller \
             --onefile \
             --windowed \
@@ -71,8 +77,10 @@ jobs:
             --hidden-import passlib.handlers.argon2 \
             --hidden-import argon2 \
             --hidden-import argon2_cffi \
+            --hidden-import argon2_cffi_bindings \
             --hidden-import _argon2_cffi_backend \
             --collect-all argon2_cffi \
+            --collect-all argon2_cffi_bindings \
             --hidden-import pandas \
             --hidden-import numpy \
             --hidden-import pandas._libs \
@@ -88,9 +96,11 @@ jobs:
             --collect-all structlog \
             run_desktop.py
 
+          # Debug: show dist contents (including bundled libargon2.so.1 on Linux)
           echo "Contents of dist/ after PyInstaller:"
           ls -la dist/ || echo "dist/ empty"
 
+          # Rename (optional / safe)
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             if [ -f "dist/PharmacyTracker.exe" ]; then
               mv dist/PharmacyTracker.exe dist/PharmacyTracker-Windows.exe || true
@@ -105,7 +115,7 @@ jobs:
             fi
           fi
 
-          echo "Final dist/ contents:"
+          echo "Final dist/ contents after rename:"
           ls -la dist/ || echo "dist/ still empty"
 
       - name: Upload build artifact
