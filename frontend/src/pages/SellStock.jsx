@@ -8,7 +8,7 @@ function SellStock() {
     const [clientName, setClientName] = useState("");
     const [loading, setLoading] = useState(false);
 
-    // --- New Clinical States ---
+    // --- Clinical States ---
     const [showPrescription, setShowPrescription] = useState(false);
     const [patientAge, setPatientAge] = useState("");
     const [patientSex, setPatientSex] = useState("");
@@ -27,14 +27,17 @@ function SellStock() {
     const fetchInventory = async () => {
         try {
             const data = await apiGet("/stock/");
+            // Filter to only show items actually in stock
             setInventory(data.filter(d => d.quantity > 0));
         } catch (err) {
             console.error("Failed to load inventory:", err);
         }
     };
 
-    // Check if any DDA items are in cart to prompt clinical details
-    const hasDDAItems = useMemo(() => cart.some(item => item.is_controlled), [cart]);
+    // Logic: Requirement applies if ANY item is POM or DDA (Controlled)
+    const requiresClinicalDetails = useMemo(() =>
+        cart.some(item => item.is_controlled === true || item.is_pom === true),
+        [cart]);
 
     const groupedInventory = useMemo(() => {
         const groups = {};
@@ -43,6 +46,7 @@ function SellStock() {
                 groups[item.brand_name] = {
                     brand_name: item.brand_name,
                     is_controlled: item.is_controlled,
+                    is_pom: item.is_pom,
                     total_stock: 0,
                     batches: []
                 };
@@ -78,12 +82,19 @@ function SellStock() {
             return;
         }
         setCart([...cart, { ...batch, selectedQty: 1 }]);
-        // Auto-show prescription section if DDA item added
-        if (batch.is_controlled) setShowPrescription(true);
+
+        // Auto-show prescription section if high-regulation item added
+        if (batch.is_controlled || batch.is_pom) {
+            setShowPrescription(true);
+        }
     };
 
     const removeFromCart = (id) => {
-        setCart(cart.filter(c => c.id !== id));
+        const newCart = cart.filter(c => c.id !== id);
+        setCart(newCart);
+        if (!newCart.some(item => item.is_controlled || item.is_pom)) {
+            setShowPrescription(false);
+        }
     };
 
     const updateQty = (id, val) => {
@@ -102,9 +113,9 @@ function SellStock() {
         const finalClientName = clientName.trim() || "Walk-in Client";
         if (cart.length === 0) return alert("Your cart is empty");
 
-        // DDA Validation
-        if (hasDDAItems && (!prescriberName || !patientAge)) {
-            return alert("Statutory Requirement: DDA items require Patient Age and Prescriber Name.");
+        if (requiresClinicalDetails && (!prescriberName || !patientAge)) {
+            const type = cart.some(i => i.is_controlled) ? "DDA" : "Prescription";
+            return alert(`Statutory Requirement: ${type} items require Patient Age and Prescriber Name.`);
         }
 
         setLoading(true);
@@ -136,7 +147,7 @@ function SellStock() {
             link.parentNode.removeChild(link);
             window.URL.revokeObjectURL(url);
 
-            // Reset All Fields
+            // Reset Form
             setCart([]);
             setClientName("");
             setPatientAge("");
@@ -149,7 +160,7 @@ function SellStock() {
             alert("Sale completed successfully!");
         } catch (err) {
             console.error("Transaction Error:", err);
-            alert("Sale failed.");
+            alert("Sale failed. Please check backend logs.");
         } finally {
             setLoading(false);
         }
@@ -163,7 +174,9 @@ function SellStock() {
     const inventoryItemStyle = { padding: '12px', borderBottom: '1px solid #eee', cursor: 'pointer', transition: 'background 0.2s' };
     const batchRowStyle = { padding: '10px 15px', background: '#fff', fontSize: '0.85rem', borderLeft: '4px solid #2d3748', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' };
     const ddaBadge = { background: '#e53e3e', color: 'white', padding: '2px 6px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', marginLeft: '8px' };
-    const clinInputStyle = { width: '100%', padding: '8px', border: '1px solid #cbd5e0', borderRadius: '4px', fontSize: '0.85rem' };
+    const pomBadge = { background: '#3182ce', color: 'white', padding: '2px 6px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', marginLeft: '8px' };
+    const clinInputStyle = { width: '100%', padding: '8px', border: '1px solid #cbd5e0', borderRadius: '4px', fontSize: '0.85rem', boxSizing: 'border-box' };
+    const pageBtnStyle = { padding: '5px 12px', background: '#fff', border: '1px solid #cbd5e0', borderRadius: '4px', cursor: 'pointer' };
 
     return (
         <div style={containerStyle}>
@@ -188,7 +201,11 @@ function SellStock() {
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                     <div>
                                         <strong>{product.brand_name}</strong>
-                                        {product.is_controlled && <span style={ddaBadge}>DDA</span>}
+                                        {product.is_controlled ? (
+                                            <span style={ddaBadge}>DDA</span>
+                                        ) : product.is_pom ? (
+                                            <span style={pomBadge}>POM</span>
+                                        ) : null}
                                     </div>
                                     <span style={{ fontSize: '0.8rem', color: '#718096' }}>Stock: {product.total_stock}</span>
                                 </div>
@@ -234,7 +251,6 @@ function SellStock() {
             <div style={{ ...panelStyle, border: '2px solid #2d3748', background: '#fff', flex: '1.2' }}>
                 <h2 style={{ marginTop: 0 }}>PHARMACY POS</h2>
 
-                {/* Client Name */}
                 <div style={{ marginBottom: '15px' }}>
                     <label style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#4a5568' }}>CLIENT / PATIENT NAME</label>
                     <input
@@ -242,32 +258,38 @@ function SellStock() {
                         placeholder="Enter Client Name (or leave for Walk-in)"
                         value={clientName}
                         onChange={(e) => setClientName(e.target.value)}
-                        style={{ width: '100%', padding: '10px', boxSizing: 'border-box', border: '1px solid #cbd5e0', borderRadius: '6px' }}
+                        style={{ width: '100%', padding: '10px', boxSizing: 'border-box', border: '1px solid #cbd5e0', borderRadius: '6px', marginTop: '5px' }}
                     />
                 </div>
 
-                {/* Clinical Toggle */}
-                <div style={{ marginBottom: '20px', padding: '10px', background: hasDDAItems ? '#fff5f5' : '#f8fafc', borderRadius: '8px', border: hasDDAItems ? '1px solid #feb2b2' : '1px solid #e2e8f0' }}>
+                {/* Clinical Section */}
+                <div style={{
+                    marginBottom: '20px',
+                    padding: '12px',
+                    background: requiresClinicalDetails ? '#f0f9ff' : '#f8fafc',
+                    borderRadius: '8px',
+                    border: requiresClinicalDetails ? '1px solid #3182ce' : '1px solid #e2e8f0'
+                }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <label style={{ fontSize: '0.85rem', fontWeight: 'bold', color: hasDDAItems ? '#c53030' : '#2d3748' }}>
-                            {hasDDAItems ? "⚠️ CLINICAL DETAILS REQUIRED (DDA)" : "CLINICAL DETAILS / PRESCRIPTION"}
+                        <label style={{ fontSize: '0.8rem', fontWeight: 'bold', color: requiresClinicalDetails ? '#2c5282' : '#4a5568' }}>
+                            {requiresClinicalDetails ? "📋 CLINICAL RECORD REQUIRED" : "CLINICAL DETAILS / PRESCRIPTION"}
                         </label>
                         <button
                             onClick={() => setShowPrescription(!showPrescription)}
-                            style={{ background: 'none', border: 'none', color: '#3182ce', cursor: 'pointer', fontSize: '0.8rem', textDecoration: 'underline' }}
+                            style={{ background: 'none', border: 'none', color: '#3182ce', cursor: 'pointer', fontSize: '0.75rem', textDecoration: 'underline' }}
                         >
-                            {showPrescription ? "Hide Details" : "Enter Details"}
+                            {showPrescription ? "Hide" : "Show Form"}
                         </button>
                     </div>
 
-                    {showPrescription && (
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginTop: '15px' }}>
+                    {(showPrescription || requiresClinicalDetails) && (
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginTop: '12px' }}>
                             <div>
-                                <label style={{ fontSize: '0.7rem' }}>PATIENT AGE</label>
-                                <input type="text" value={patientAge} onChange={e => setPatientAge(e.target.value)} style={clinInputStyle} placeholder="e.g. 25Y or 6M" />
+                                <label style={{ fontSize: '0.7rem', fontWeight: 'bold' }}>PATIENT AGE *</label>
+                                <input type="text" value={patientAge} onChange={e => setPatientAge(e.target.value)} style={clinInputStyle} placeholder="Required" />
                             </div>
                             <div>
-                                <label style={{ fontSize: '0.7rem' }}>SEX</label>
+                                <label style={{ fontSize: '0.7rem', fontWeight: 'bold' }}>SEX</label>
                                 <select value={patientSex} onChange={e => setPatientSex(e.target.value)} style={clinInputStyle}>
                                     <option value="">Select...</option>
                                     <option value="Male">Male</option>
@@ -275,25 +297,38 @@ function SellStock() {
                                 </select>
                             </div>
                             <div>
-                                <label style={{ fontSize: '0.7rem' }}>PRESCRIBER NAME (Dr.)</label>
-                                <input type="text" value={prescriberName} onChange={e => setPrescriberName(e.target.value)} style={clinInputStyle} />
+                                <label style={{ fontSize: '0.7rem', fontWeight: 'bold' }}>PRESCRIBER NAME *</label>
+                                <input type="text" value={prescriberName} onChange={e => setPrescriberName(e.target.value)} style={clinInputStyle} placeholder="Dr. Name" />
                             </div>
                             <div>
-                                <label style={{ fontSize: '0.7rem' }}>HOSPITAL / CLINIC</label>
+                                <label style={{ fontSize: '0.7rem', fontWeight: 'bold' }}>HOSPITAL</label>
                                 <input type="text" value={medicalInstitution} onChange={e => setMedicalInstitution(e.target.value)} style={clinInputStyle} />
                             </div>
                             <div style={{ gridColumn: 'span 2' }}>
-                                <label style={{ fontSize: '0.7rem' }}>DOSAGE INSTRUCTIONS</label>
-                                <input type="text" value={dosageInstructions} onChange={e => setDosageInstructions(e.target.value)} style={clinInputStyle} placeholder="e.g. 1 tab BD for 5 days" />
+                                <label style={{ fontSize: '0.7rem', fontWeight: 'bold' }}>DOSAGE INSTRUCTIONS / PRESCRIPTION COPY</label>
+                                <textarea
+                                    value={dosageInstructions}
+                                    onChange={e => setDosageInstructions(e.target.value)}
+                                    rows={4}
+                                    style={{
+                                        ...clinInputStyle,
+                                        height: 'auto',
+                                        fontFamily: 'monospace',
+                                        resize: 'vertical',
+                                        lineHeight: '1.4'
+                                    }}
+                                    placeholder={"1. morphine 50mg bd x 5/7\n2. Amoxicillin 500mg bd x 5/7\n3. bralix 1 tab nocte x 1/52"}
+                                />
                             </div>
                         </div>
                     )}
                 </div>
 
+                {/* Cart Table */}
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                     <thead>
                         <tr style={{ borderBottom: '2px solid #2d3748', textAlign: 'left' }}>
-                            <th style={{ padding: '10px 0' }}>Item (Batch)</th>
+                            <th style={{ padding: '10px 0' }}>Item</th>
                             <th>Qty</th>
                             <th style={{ textAlign: 'right' }}>Total</th>
                             <th></th>
@@ -303,7 +338,13 @@ function SellStock() {
                         {cart.map(item => (
                             <tr key={item.id} style={{ borderBottom: '1px solid #eee' }}>
                                 <td style={{ padding: '10px 0' }}>
-                                    {item.brand_name} {item.is_controlled && <span style={{ color: '#e53e3e', fontSize: '10px', fontWeight: 'bold' }}>[DDA]</span>}<br />
+                                    <strong>{item.brand_name}</strong>
+                                    {item.is_controlled ? (
+                                        <span style={{ color: '#e53e3e', fontSize: '10px', fontWeight: 'bold', marginLeft: '5px' }}>[DDA]</span>
+                                    ) : item.is_pom ? (
+                                        <span style={{ color: '#3182ce', fontSize: '10px', fontWeight: 'bold', marginLeft: '5px' }}>[POM]</span>
+                                    ) : null}
+                                    <br />
                                     <small style={{ color: '#718096' }}>Batch: {item.batch_number}</small>
                                 </td>
                                 <td>
@@ -311,7 +352,7 @@ function SellStock() {
                                         type="number"
                                         value={item.selectedQty}
                                         onChange={(e) => updateQty(item.id, e.target.value)}
-                                        style={{ width: '50px', padding: '5px' }}
+                                        style={{ width: '45px', padding: '5px' }}
                                     />
                                 </td>
                                 <td style={{ textAlign: 'right' }}>{(item.unit_price * item.selectedQty).toLocaleString()}</td>
@@ -323,11 +364,8 @@ function SellStock() {
                     </tbody>
                 </table>
 
-                {cart.length === 0 && <p style={{ textAlign: 'center', color: '#a0aec0', padding: '20px' }}>Cart is empty</p>}
-
-                <div style={{ marginTop: '20px', textAlign: 'right', fontWeight: 'bold', borderTop: '2px solid #eee', paddingTop: '15px' }}>
-                    <div style={{ fontSize: '0.9rem', color: '#718096' }}>Grand Total</div>
-                    <div style={{ fontSize: '1.8rem' }}>KES {grandTotal.toLocaleString()}</div>
+                <div style={{ marginTop: '20px', textAlign: 'right', borderTop: '2px solid #eee', paddingTop: '15px' }}>
+                    <div style={{ fontSize: '1.8rem', fontWeight: 'bold' }}>KES {grandTotal.toLocaleString()}</div>
                 </div>
 
                 <button
@@ -340,19 +378,16 @@ function SellStock() {
                         backgroundColor: loading ? '#718096' : '#2d3748',
                         color: '#fff',
                         border: 'none',
-                        cursor: loading ? 'not-allowed' : 'pointer',
                         borderRadius: '8px',
                         fontWeight: 'bold',
-                        fontSize: '1.1rem'
+                        cursor: loading ? 'not-allowed' : 'pointer'
                     }}
                 >
-                    {loading ? "PROCESSING..." : "FINALIZE & DOWNLOAD RECEIPT"}
+                    {loading ? "PROCESSING..." : "FINALIZE SALE"}
                 </button>
             </div>
         </div>
     );
 }
-
-const pageBtnStyle = { padding: '5px 12px', background: '#fff', border: '1px solid #cbd5e0', borderRadius: '4px', cursor: 'pointer' };
 
 export default SellStock;

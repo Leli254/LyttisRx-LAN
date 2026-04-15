@@ -25,6 +25,7 @@ function AddStock() {
     const [newProductName, setNewProductName] = useState("");
     const [newReorderLevel, setNewReorderLevel] = useState(10);
     const [isControlled, setIsControlled] = useState(false);
+    const [isPom, setIsPom] = useState(false);
     const [selectedGenericForProduct, setSelectedGenericForProduct] = useState("");
 
     const [message, setMessage] = useState("");
@@ -58,6 +59,15 @@ function AddStock() {
         } catch (err) { alert(err.response?.data?.detail || "Error adding generic"); }
     };
 
+    // Logic to handle DDA selection auto-selecting POM in Product Modal
+    const handleControlledChange = (e) => {
+        const checked = e.target.checked;
+        setIsControlled(checked);
+        if (checked) {
+            setIsPom(true);
+        }
+    };
+
     const handleQuickAddProduct = async (e) => {
         e.preventDefault();
         try {
@@ -65,7 +75,8 @@ function AddStock() {
                 brand_name: newProductName,
                 generic_id: selectedGenericForProduct ? Number(selectedGenericForProduct) : null,
                 reorder_level: Number(newReorderLevel),
-                is_controlled: isControlled
+                is_controlled: isControlled,
+                is_pom: isPom
             });
             await fetchData();
             setSelectedProductId(res.id);
@@ -73,6 +84,7 @@ function AddStock() {
             setNewProductName("");
             setNewReorderLevel(10);
             setIsControlled(false);
+            setIsPom(false);
             setSelectedGenericForProduct("");
         } catch (err) { alert(err.response?.data?.detail || "Error adding product"); }
     };
@@ -206,10 +218,19 @@ function AddStock() {
                             </select>
                             <button type="button" onClick={() => setShowGenericModal(true)} style={smallPlusBtn}>+</button>
                         </div>
-                        <div style={{ marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                            <input type="checkbox" id="controlled-stock" checked={isControlled} onChange={(e) => setIsControlled(e.target.checked)} style={{ width: '18px', height: '18px', cursor: 'pointer' }} />
-                            <label htmlFor="controlled-stock" style={{ fontWeight: 'bold', color: isControlled ? '#dc2626' : '#166534', cursor: 'pointer', fontSize: '14px' }}>Controlled Substance (DDA)</label>
+
+                        {/* Status Checkboxes */}
+                        <div style={{ marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                <input type="checkbox" id="pom-stock" checked={isPom} onChange={(e) => setIsPom(e.target.checked)} style={{ width: '18px', height: '18px', cursor: 'pointer' }} />
+                                <label htmlFor="pom-stock" style={{ fontWeight: 'bold', color: isPom ? '#2563eb' : '#166534', cursor: 'pointer', fontSize: '14px' }}>Prescription Only Medicine (POM)</label>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                <input type="checkbox" id="controlled-stock" checked={isControlled} onChange={handleControlledChange} style={{ width: '18px', height: '18px', cursor: 'pointer' }} />
+                                <label htmlFor="controlled-stock" style={{ fontWeight: 'bold', color: isControlled ? '#dc2626' : '#166534', cursor: 'pointer', fontSize: '14px' }}>Controlled Substance (DDA)</label>
+                            </div>
                         </div>
+
                         <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
                             <button onClick={() => setShowProductModal(false)} style={cancelBtnStyle}>Cancel</button>
                             <button onClick={handleQuickAddProduct} style={saveBtnStyle}>Save Product</button>
@@ -248,7 +269,6 @@ function AddStock() {
     );
 }
 
-// Keeping your existing styles exactly as they were
 const formContainerStyle = { display: 'grid', gap: '20px', background: '#f0fdf4', padding: '25px', borderRadius: '12px', border: '1px solid #bbf7d0' };
 const labelBold = { display: 'block', fontWeight: 'bold', marginBottom: '8px', color: '#064e3b' };
 const labelSmall = { display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '5px', color: '#166534' };

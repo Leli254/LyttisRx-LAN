@@ -1,43 +1,39 @@
 # app/routers/auth_router.py
-from pydantic import BaseModel
 from typing import List, Annotated
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordRequestForm
+from fastapi.security import OAuth2PasswordRequestForm, OAuth2PasswordBearer
 from sqlalchemy.orm import Session
+from pydantic import BaseModel
 
-from app.utils.jwt import (
+# Harmonized Imports
+from app.dependencies.auth import (
     get_current_user,
-    create_access_token,
-    get_password_hash,
-    get_pin_hash,
+    get_current_admin,
+    get_db,
     verify_password,
-    get_db
+    get_password_hash
 )
+from app.utils.jwt import create_access_token, decode_access_token
 from app.models.user import User
-from app.schemas.user import UserCreateSchema, UserReadSchema
+from app.models.token_blacklist import TokenBlacklist
+from app.schemas.user import UserCreateSchema, UserReadSchema, TokenSchema, PasswordResetSchema
 
 router = APIRouter(tags=["Auth"])
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/login")
 
-# --- Schemas ---
+# --- SCHEMAS ---
 
 
-class PasswordResetSchema(BaseModel):
-    username: str
+class PasswordChangeSchema(BaseModel):
+    old_password: str
     new_password: str
 
-# --- Endpoints ---
+# --- ENDPOINTS ---
 
 
-@router.post(
-    "/signup",
-    response_model=UserReadSchema,
-    status_code=status.HTTP_201_CREATED,
-    summary="Register a new user"
-)
-def signup(
-    user_in: UserCreateSchema,
-    db: Annotated[Session, Depends(get_db)]
-):
+@router.post("/signup", response_model=UserReadSchema, status_code=status.HTTP_201_CREATED)
+def signup(user_in: UserCreateSchema, db: Session = Depends(get_db)):
     existing_user = db.query(User).filter(
         User.username == user_in.username).first()
     if existing_user:
@@ -51,7 +47,7 @@ def signup(
         full_name=user_in.full_name,
         role=assigned_role,
         hashed_password=get_password_hash(user_in.password),
-        recovery_pin_hash=get_pin_hash(user_in.recovery_pin),
+        recovery_pin_hash=get_password_hash(user_in.recovery_pin),
     )
     db.add(new_user)
     db.commit()
@@ -59,62 +55,119 @@ def signup(
     return new_user
 
 
-@router.post("/login", summary="Login and get access token")
+@router.post("/login", response_model=TokenSchema)
 def login(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
-    db: Annotated[Session, Depends(get_db)]
+    db: Session = Depends(get_db)
 ):
     user = db.query(User).filter(User.username == form_data.username).first()
 
-    if not user or not verify_password(form_data.password, user.hashed_password):
+    if not user or not user.is_active or not verify_password(form_data.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    access_token = create_access_token(
-        data={"sub": user.username, "user_id": user.id})
+    access_token = create_access_token(data={"sub": user.username})
 
     return {
         "access_token": access_token,
         "token_type": "bearer",
         "role": user.role,
-        "username": user.username,
-        "recovery_pin_hash": user.recovery_pin_hash
+        "username": user.username
     }
 
 
-@router.get("/recovery-data/{username}")
-def get_recovery_data(username: str, db: Annotated[Session, Depends(get_db)]):
-    """Fallback endpoint to fetch PIN hash if cache is cleared but user is online"""
-    user = db.query(User).filter(User.username == username).first()
-    if not user or not user.recovery_pin_hash:
-        raise HTTPException(status_code=404, detail="Recovery not set up")
+@router.post("/change-password", summary="Change current user's password")
+def change_password(
+    data: PasswordChangeSchema,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Verifies the current password and updates it to a new one.
+    Used in the Account Settings page.
+    """
+    # Verify current password
+    if not verify_password(data.old_password, current_user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Incorrect current password"
+        )
 
-    return {
-        "username": user.username,
-        "recovery_pin_hash": user.recovery_pin_hash
-    }
+    # Update password
+    current_user.hashed_password = get_password_hash(data.new_password)
+    db.commit()
+
+    return {"message": "Password updated successfully"}
+
+
+@router.post("/logout", summary="Invalidate the current session")
+def logout(
+    token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Blacklists the current JWT until its natural expiry time.
+    """
+    payload = decode_access_token(token)
+    exp_timestamp = payload.get("exp")
+
+    if not exp_timestamp:
+        raise HTTPException(
+            status_code=400, detail="Invalid token payload: no expiry")
+
+    # Convert Unix timestamp to aware datetime
+    expires_at = datetime.fromtimestamp(exp_timestamp, tz=timezone.utc)
+
+    # Check if already blacklisted to prevent duplicates
+    already_blacklisted = db.query(TokenBlacklist).filter(
+        TokenBlacklist.token == token).first()
+
+    if not already_blacklisted:
+        new_blacklist_entry = TokenBlacklist(
+            token=token,
+            expires_at=expires_at
+        )
+        db.add(new_blacklist_entry)
+        db.commit()
+
+    return {"message": "Successfully logged out and session invalidated"}
+
+
+@router.delete("/cleanup-tokens", summary="Admin only: Purge expired blacklisted tokens")
+def cleanup_tokens(
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db)
+):
+    """Deletes entries from the blacklist that are past their expiry date."""
+    now = datetime.now(timezone.utc)
+    deleted_count = db.query(TokenBlacklist).filter(
+        TokenBlacklist.expires_at < now).delete()
+    db.commit()
+    return {"message": f"Cleaned up {deleted_count} expired tokens"}
+
+
+@router.get("/users", response_model=List[UserReadSchema])
+def get_all_users(db: Session = Depends(get_db), current_admin: User = Depends(get_current_admin)):
+    return db.query(User).all()
 
 
 @router.post("/reset-password-sync")
-def reset_password_sync(data: PasswordResetSchema, db: Annotated[Session, Depends(get_db)]):
-    """Updates the database with the new password generated during offline recovery"""
+def reset_password_sync(
+    data: PasswordResetSchema,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.role != "admin" and current_user.username != data.username:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
     user = db.query(User).filter(User.username == data.username).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
     user.hashed_password = get_password_hash(data.new_password)
     db.commit()
-    return {"message": "Password synced"}
-
-
-@router.get("/users", response_model=List[UserReadSchema])
-def get_all_users(
-    db: Annotated[Session, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)]
-):
-    if current_user.role != "admin":
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return db.query(User).all()
+    return {"message": "Password updated successfully"}

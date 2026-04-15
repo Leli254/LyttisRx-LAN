@@ -12,50 +12,56 @@ export default function EditSupplier() {
         contact_person: ""
     });
     const [loading, setLoading] = useState(true);
+    const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
 
     useEffect(() => {
-        apiGet(`/stock/suppliers/${id}`)
-            .then(data => {
-                // Ensuring null values from DB don't cause controlled component warnings
+        const loadSupplier = async () => {
+            try {
+                setLoading(true);
+                const data = await apiGet(`/stock/suppliers/${id}`);
                 setFormData({
                     name: data.name || "",
                     email: data.email || "",
                     phone: data.phone || "",
                     contact_person: data.contact_person || ""
                 });
+            } catch (err) {
+                setError("Supplier details could not be loaded.");
+            } finally {
                 setLoading(false);
-            })
-            .catch(() => {
-                setError("Supplier not found");
-                setLoading(false);
-            });
+            }
+        };
+        loadSupplier();
     }, [id]);
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        setSaving(true);
+        setError("");
         try {
-            // We use the SupplierCreate schema logic (name, contact_person, phone, email)
             await apiPut(`/stock/suppliers/${id}`, formData);
             navigate("/manage/suppliers");
         } catch (err) {
-            setError("Update failed. Please check your connection or data format.");
+            setError(err.response?.data?.detail || "Update failed. Please check your data.");
+        } finally {
+            setSaving(false);
         }
     };
 
-    if (loading) return <p style={{ textAlign: 'center', marginTop: '50px' }}>Loading...</p>;
+    if (loading) return <div style={{ textAlign: 'center', padding: '60px', color: '#4a5568' }}>Loading Supplier...</div>;
 
     return (
         <div style={{ maxWidth: '500px', margin: '2rem auto', padding: '20px', fontFamily: 'sans-serif' }}>
-            <h2 style={{ color: '#2c5282', borderBottom: '2px solid #e2e8f0', paddingBottom: '10px' }}>
-                Edit Supplier Details
+            <h2 style={{ color: '#2c5282', borderBottom: '3px solid #3182ce', paddingBottom: '10px', marginBottom: '25px' }}>
+                Edit Supplier: {formData.name}
             </h2>
 
             {error && <div style={errorBanner}>{error}</div>}
 
-            <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '15px', background: '#fff', padding: '20px', borderRadius: '8px' }}>
-                <div>
-                    <label style={labelStyle}>Company Name</label>
+            <form onSubmit={handleSubmit} style={formBoxStyle}>
+                <div style={{ marginBottom: '15px' }}>
+                    <label style={labelStyle}>Company / Supplier Name</label>
                     <input
                         style={inputStyle}
                         value={formData.name}
@@ -64,19 +70,19 @@ export default function EditSupplier() {
                     />
                 </div>
 
-                <div>
+                <div style={{ marginBottom: '15px' }}>
                     <label style={labelStyle}>Contact Person</label>
                     <input
                         style={inputStyle}
                         value={formData.contact_person}
                         onChange={e => setFormData({ ...formData, contact_person: e.target.value })}
-                        placeholder="Name of the representative"
+                        placeholder="Name of representative"
                     />
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px', marginBottom: '15px' }}>
                     <div>
-                        <label style={labelStyle}>Phone</label>
+                        <label style={labelStyle}>Phone Number</label>
                         <input
                             style={inputStyle}
                             value={formData.phone}
@@ -84,7 +90,7 @@ export default function EditSupplier() {
                         />
                     </div>
                     <div>
-                        <label style={labelStyle}>Email</label>
+                        <label style={labelStyle}>Email Address</label>
                         <input
                             style={inputStyle}
                             type="email"
@@ -94,8 +100,10 @@ export default function EditSupplier() {
                     </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: '10px', marginTop: '20px' }}>
-                    <button type="submit" style={saveBtn}>Save Changes</button>
+                <div style={{ display: 'flex', gap: '12px', marginTop: '25px' }}>
+                    <button type="submit" disabled={saving} style={saveBtn}>
+                        {saving ? "Updating..." : "Save Changes"}
+                    </button>
                     <button
                         type="button"
                         onClick={() => navigate("/manage/suppliers")}
@@ -109,9 +117,10 @@ export default function EditSupplier() {
     );
 }
 
-const labelStyle = { fontWeight: 'bold', color: '#4a5568', fontSize: '14px' };
-const inputStyle = { width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e0', marginTop: '5px', boxSizing: 'border-box' };
-const errorBanner = { padding: '10px', background: '#fff5f5', color: '#c53030', borderRadius: '6px', marginBottom: '15px', border: '1px solid #feb2b2', fontSize: '14px' };
-
-const saveBtn = { flex: 2, padding: '12px', background: '#3182ce', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' };
-const cancelBtn = { flex: 1, padding: '12px', background: '#E53E3E', color: 'white', borderRadius: '6px', border: 'none', cursor: 'pointer', fontWeight: 'bold' };
+// Styling
+const formBoxStyle = { background: '#f7fafc', padding: '30px', borderRadius: '12px', border: '1px solid #e2e8f0' };
+const labelStyle = { display: 'block', fontWeight: 'bold', color: '#4a5568', fontSize: '14px', marginBottom: '5px' };
+const inputStyle = { width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e0', boxSizing: 'border-box', outline: 'none' };
+const errorBanner = { padding: '15px', background: '#fff5f5', color: '#c53030', borderRadius: '8px', marginBottom: '20px', border: '1px solid #feb2b2', fontWeight: 'bold' };
+const saveBtn = { flex: 2, padding: '14px', background: '#3182ce', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' };
+const cancelBtn = { flex: 1, padding: '14px', background: '#edf2f7', color: '#4a5568', borderRadius: '8px', border: 'none', cursor: 'pointer', fontWeight: 'bold' };

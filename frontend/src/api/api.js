@@ -1,101 +1,37 @@
 import axios from "axios";
 
 const api = axios.create({
-    baseURL: "/api",                    // All calls prefixed with /api
-    timeout: 15000,                     // Prevent hanging on slow networks
-    headers: {
-        "Content-Type": "application/json",
-    },
+    baseURL: import.meta.env.VITE_API_URL || "/api",
 });
 
-// Request interceptor: Attach JWT token if available
-api.interceptors.request.use(
-    (config) => {
-        const token = localStorage.getItem("access_token");
-        if (token) {
-            config.headers.Authorization = `Bearer ${token}`;
-        }
-        return config;
-    },
-    (error) => Promise.reject(error)
-);
-
-// Response interceptor: Global error handling
-api.interceptors.response.use(
-    (response) => response,
-
-    (error) => {
-        if (error.response) {
-            const status = error.response.status;
-
-            // Handle 401 (unauthorized) - clear token & optionally redirect
-            if (status === 401) {
-                localStorage.removeItem("access_token");
-                console.warn("Unauthorized - token removed");
-            }
-
-            return Promise.reject({
-                ...error,
-                message: error.response?.data?.detail || "Request failed",
-                status,
-            });
-        }
-
-        if (error.request) {
-            return Promise.reject({
-                message: "Network error - please check your connection",
-                isNetworkError: true,
-            });
-        }
-
-        return Promise.reject(error);
+// REQUEST LOGGER (Crucial for debugging in the App/vConsole)
+api.interceptors.request.use((config) => {
+    const token = localStorage.getItem("access_token");
+    if (token) {
+        config.headers.Authorization = `Bearer ${token}`;
     }
-);
+    console.log(`🚀 [API REQUEST] ${config.method.toUpperCase()} ${config.url}`, config.data || "");
+    return config;
+}, (error) => {
+    console.error("❌ [API REQUEST ERROR]", error);
+    return Promise.reject(error);
+});
 
-/**
- * Generic API request wrapper
- * @param {string} method - HTTP method (get, post, put, delete, patch...)
- * @param {string} url - endpoint path (without /api prefix)
- * @param {object} [data] - request body
- * @param {object} [params] - query parameters
- * @param {object} [config] - extra axios config (like responseType: 'blob')
- * @returns {Promise<any>} response data
- */
-export async function apiRequest(method, url, data = null, params = null, config = {}) {
-    try {
-        const response = await api({
-            method,
-            url,
-            data,
-            params,
-            ...config, // This allows passing { responseType: 'blob' }
-        });
+// RESPONSE LOGGER
+api.interceptors.response.use((response) => {
+    console.log(`✅ [API RESPONSE] ${response.status} from ${response.config.url}`);
+    return response.data;
+}, (error) => {
+    console.error(`🔥 [API ERROR] ${error.response?.status || 'NETWORK_ERROR'}:`, error.response?.data || error.message);
+    return Promise.reject(error);
+});
 
-        // Log the response type for debugging
-        if (config.responseType === 'blob') {
-            console.log(`[API] Blob received from ${url}, size: ${response.data.size} bytes`);
-        }
+// --- EXPORTS (Used by your components) ---
 
-        return response.data;
-    } catch (error) {
-        // Log errors for easier tracing
-        console.error(`[API Error] ${method.toUpperCase()} ${url}:`, error.message);
-        throw error;
-    }
-}
+export const apiGet = (url, params) => api.get(url, { params });
+export const apiPost = (url, data) => api.post(url, data);
+export const apiPut = (url, data) => api.put(url, data);
+export const apiPatch = (url, data) => api.patch(url, data); // Added this to fix UserManagement build
+export const apiDelete = (url) => api.delete(url);
 
-// Convenience helpers updated to accept config
-export const apiGet = (url, params = null, config = {}) =>
-    apiRequest("get", url, null, params, config);
-
-export const apiPost = (url, data = null, config = {}) =>
-    apiRequest("post", url, data, null, config);
-
-export const apiPut = (url, data = null, config = {}) =>
-    apiRequest("put", url, data, null, config);
-
-export const apiDelete = (url, data = null, config = {}) =>
-    apiRequest("delete", url, data, null, config);
-
-export const apiPatch = (url, data = null, config = {}) =>
-    apiRequest("patch", url, data, null, config);
+export default api;

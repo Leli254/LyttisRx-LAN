@@ -11,6 +11,7 @@ from passlib.context import CryptContext
 
 from app.database.db import SessionLocal
 from app.models.user import User
+from app.models.token_blacklist import TokenBlacklist
 from app.core.config import settings
 
 # -------------------------
@@ -22,26 +23,22 @@ pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verifies a plain password against an Argon2 hash."""
     return pwd_context.verify(plain_password, hashed_password)
 
 
 def get_password_hash(password: str) -> str:
-    """Generates an Argon2 hash from a plain password."""
     return pwd_context.hash(password)
 
 # --- PIN Helpers (Raw Bcrypt) ---
 
 
 def get_pin_hash(pin: str) -> str:
-    """Generates a Bcrypt hash using the raw library for frontend compatibility."""
     salt = bcrypt.gensalt()
     hashed = bcrypt.hashpw(pin.encode('utf-8'), salt)
     return hashed.decode('utf-8')
 
 
 def verify_pin(plain_pin: str, hashed_pin: str) -> bool:
-    """Verifies a 4-digit PIN against a Bcrypt hash."""
     try:
         return bcrypt.checkpw(plain_pin.encode('utf-8'), hashed_pin.encode('utf-8'))
     except Exception:
@@ -77,8 +74,6 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
             minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     to_encode.update({"exp": expire})
-
-    # Use .get_secret_value() because SECRET_KEY is a Pydantic SecretStr
     return jwt.encode(
         to_encode,
         settings.SECRET_KEY.get_secret_value(),
@@ -87,8 +82,8 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 
 
 def decode_access_token(token: str) -> dict:
+    """Decodes JWT and returns payload. Raises 401 if invalid/expired."""
     try:
-        # Use .get_secret_value() because SECRET_KEY is a Pydantic SecretStr
         payload = jwt.decode(
             token,
             settings.SECRET_KEY.get_secret_value(),
@@ -98,12 +93,40 @@ def decode_access_token(token: str) -> dict:
     except JWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
+            detail="Session expired. Please log in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
 # -------------------------
-# User utilities
+# Dependency: current user
+# -------------------------
+
+
+def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+    # 1. Check Blacklist FIRST (Mechanical Necessity)
+    # If the token exists in the blacklist, the session is dead.
+    blacklisted = db.query(TokenBlacklist).filter(
+        TokenBlacklist.token == token).first()
+    if blacklisted:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This session has been logged out. Please log in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # 2. Proceed to Decode and Fetch User
+    payload = decode_access_token(token)
+    username: str = payload.get("sub")
+    if not username:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    user = db.query(User).filter(User.username == username).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    return user
+
+# -------------------------
+# User & Login utilities
 # -------------------------
 
 
@@ -116,25 +139,6 @@ def authenticate_user(db: Session, username: str, password: str) -> Optional[Use
     if not user or not verify_password(password, user.hashed_password):
         return None
     return user
-
-# -------------------------
-# Dependency: current user
-# -------------------------
-
-
-def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
-    payload = decode_access_token(token)
-    username: str = payload.get("sub")
-    if not username:
-        raise HTTPException(status_code=401, detail="Invalid token payload")
-    user = get_user(db, username)
-    if not user:
-        raise HTTPException(status_code=401, detail="User not found")
-    return user
-
-# -------------------------
-# Login helper
-# -------------------------
 
 
 def login_user(db: Session, username: str, password: str) -> str:

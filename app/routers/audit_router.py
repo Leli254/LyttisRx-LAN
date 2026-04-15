@@ -1,18 +1,20 @@
 # app/routers/audit_router.py
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import and_
 from typing import List, Optional
 from datetime import date, datetime, time
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 import structlog
 
+# Harmonized Imports
 from app.database.db import get_db
-from app.models.stock import Drug, Product 
+from app.models.stock import Drug, Product
 from app.models.stock_movement import StockMovement
-from app.models.sales import SalesTransaction
+from app.models.sales import SalesTransaction, SaleItem
 from app.models.user import User
-from app.dependencies.auth import get_current_user
+from app.dependencies.auth import get_current_admin, get_current_user
 from app.utils.receipt_pdf import generate_receipt_pdf
 
 logger = structlog.get_logger()
@@ -30,8 +32,7 @@ class StockMovementSchema(BaseModel):
     date: date
     username: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class SaleItemSchema(BaseModel):
@@ -50,18 +51,7 @@ class SalesTransactionSchema(BaseModel):
     username: Optional[str]
     items: List[SaleItemSchema]
 
-    class Config:
-        from_attributes = True
-
-# --- ROLE CHECK ---
-
-
-def admin_only(current_user: User = Depends(get_current_user)):
-    if current_user.role.lower() != "admin":
-        logger.warn("unauthorized_audit_access",
-                    user=current_user.username, role=current_user.role)
-        raise HTTPException(status_code=403, detail="Admin access required")
-    return current_user
+    model_config = ConfigDict(from_attributes=True)
 
 # --- ENDPOINTS ---
 
@@ -71,20 +61,14 @@ def get_stock_audit(
     batch_number: Optional[str] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
-    current_user: User = Depends(admin_only),
+    # Use the reusable dependency we built in auth.py
+    current_admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db)
 ):
-    log = logger.bind(user=current_user.username, view="inventory_audit")
-    log.info("fetching_inventory_logs", start=start_date, end=end_date)
+    log = logger.bind(user=current_admin.username, view="inventory_audit")
 
-    # REFACTOR: Join Product table to get brand_name
-    query = db.query(StockMovement, Drug, User, Product).join(
-        Drug, Drug.id == StockMovement.drug_id
-    ).join(
-        Product, Product.id == Drug.product_id
-    ).outerjoin(
-        User, User.id == StockMovement.user_id
-    )
+    # Eagerly join all tables in one single query
+    query = db.query(StockMovement).join(Drug).join(Product).outerjoin(User)
 
     if batch_number:
         query = query.filter(Drug.batch_number == batch_number)
@@ -97,17 +81,16 @@ def get_stock_audit(
 
     results = query.order_by(StockMovement.id.desc()).all()
 
-    # ALIGN: Use product.brand_name instead of drug.brand_name
     return [
         StockMovementSchema(
-            drug_name=product.brand_name,
-            batch_number=drug.batch_number,
-            movement_type=movement.movement_type,
-            quantity_changed=movement.quantity_changed,
-            reason=movement.reason or "No reason provided",
-            date=movement.created_at.date() if movement.created_at else date.today(),
-            username=user.username if user else "System"
-        ) for movement, drug, user, product in results
+            drug_name=m.drug.product.brand_name if m.drug and m.drug.product else "Deleted Product",
+            batch_number=m.drug.batch_number if m.drug else "N/A",
+            movement_type=m.movement_type,
+            quantity_changed=m.quantity_changed,
+            reason=m.reason or "No reason provided",
+            date=m.created_at.date(),
+            username=m.user.username if m.user else "System"
+        ) for m in results
     ]
 
 
@@ -115,13 +98,16 @@ def get_stock_audit(
 def get_sales_history(
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
-    current_user: User = Depends(admin_only),
+    current_admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db)
 ):
-    log = logger.bind(user=current_user.username, view="sales_audit")
-    log.info("fetching_sales_history", start=start_date, end=end_date)
+    # Performance Fix: joinedload() fetches the items and user in the SAME SQL query
+    query = db.query(SalesTransaction).options(
+        joinedload(SalesTransaction.items).joinedload(
+            SaleItem.drug).joinedload(Drug.product),
+        joinedload(SalesTransaction.user)
+    )
 
-    query = db.query(SalesTransaction)
     if start_date:
         query = query.filter(SalesTransaction.timestamp >=
                              datetime.combine(start_date, time.min))
@@ -133,29 +119,22 @@ def get_sales_history(
 
     result = []
     for tx in transactions:
-        user = db.query(User).filter(User.id == tx.user_id).first()
-
-        items_list = []
-        for item in tx.items:
-            # REFACTOR: Trace through Drug -> Product for the name
-            drug_record = db.query(Drug).filter(
-                Drug.id == item.drug_id).first()
-            name = drug_record.product.brand_name if drug_record and drug_record.product else "Unknown Item"
-
-            items_list.append(SaleItemSchema(
-                drug_name=name,
+        items_list = [
+            SaleItemSchema(
+                drug_name=item.drug.product.brand_name if item.drug and item.drug.product else "Unknown",
                 quantity=item.quantity,
                 unit_price=float(item.unit_price),
                 subtotal=float(item.subtotal)
-            ))
+            ) for item in tx.items
+        ]
 
         result.append(SalesTransactionSchema(
             id=tx.id,
             receipt_number=tx.receipt_number,
-            client_name=tx.patient_name,  # Mapping patient_name to client_name schema
+            client_name=tx.patient_name,
             total_amount=float(tx.total_amount),
             timestamp=tx.timestamp,
-            username=user.username if user else "Unknown",
+            username=tx.user.username if tx.user else "Unknown",
             items=items_list
         ))
     return result
@@ -167,48 +146,37 @@ def reprint_receipt(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    log = logger.bind(user=current_user.username,
-                      transaction_id=transaction_id)
-    tx = db.query(SalesTransaction).filter(
-        SalesTransaction.id == transaction_id).first()
+    # Eager load relationships for the PDF generation
+    tx = db.query(SalesTransaction).options(
+        joinedload(SalesTransaction.items).joinedload(
+            SaleItem.drug).joinedload(Drug.product),
+        joinedload(SalesTransaction.user)
+    ).filter(SalesTransaction.id == transaction_id).first()
 
     if not tx:
-        log.error("reprint_failed_not_found")
         raise HTTPException(status_code=404, detail="Transaction not found")
 
-    user = db.query(User).filter(User.id == tx.user_id).first()
-
     pdf_data = {
-        "receipt_number": str(tx.receipt_number),
+        "receipt_number": tx.receipt_number,
         "ticket_number": "REPRINT",
-        "client_name": str(tx.patient_name),  # Aligned
+        "client_name": tx.patient_name or "General Client",
         "total_amount": float(tx.total_amount),
         "date": tx.timestamp.strftime("%Y-%m-%d %H:%M"),
-        "served_by": str(user.username if user else "System"),
-        "items": []
+        "served_by": tx.user.username if tx.user else "System",
+        "items": [
+            {
+                "name": item.drug.product.brand_name if item.drug and item.drug.product else "Item",
+                "qty": item.quantity,
+                "price": float(item.unit_price),
+                "subtotal": float(item.subtotal)
+            } for item in tx.items
+        ]
     }
 
-    for item in tx.items:
-        # REFACTOR: Correctly fetch name via Product relationship
-        drug_record = db.query(Drug).filter(Drug.id == item.drug_id).first()
-        name = drug_record.product.brand_name if drug_record and drug_record.product else "Item"
-
-        pdf_data["items"].append({
-            "name": str(name),
-            "qty": int(item.quantity),
-            "price": float(item.unit_price),
-            "subtotal": float(item.subtotal)
-        })
-
-    log.info("generating_reprint_pdf", receipt_no=tx.receipt_number)
     pdf_buffer = generate_receipt_pdf(pdf_data)
-
     return StreamingResponse(
         pdf_buffer,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f"attachment; filename=reprint_{tx.receipt_number}.pdf",
-            # Added for frontend visibility
-            "Access-Control-Expose-Headers": "Content-Disposition"
-        }
+            "Content-Disposition": f"attachment; filename=reprint_{tx.receipt_number}.pdf"}
     )

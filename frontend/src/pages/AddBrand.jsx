@@ -6,8 +6,9 @@ function AddBrand() {
     const [generics, setGenerics] = useState([]);
     const [selectedGenericId, setSelectedGenericId] = useState("");
     const [brandName, setBrandName] = useState("");
-    const [reorderLevel, setReorderLevel] = useState(10); // Added Reorder Level state
+    const [reorderLevel, setReorderLevel] = useState(10);
     const [isControlled, setIsControlled] = useState(false);
+    const [isPom, setIsPom] = useState(false);
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
@@ -39,6 +40,15 @@ function AddBrand() {
         finally { setModalLoading(false); }
     };
 
+    // Logic to handle DDA selection auto-selecting POM
+    const handleControlledChange = (e) => {
+        const checked = e.target.checked;
+        setIsControlled(checked);
+        if (checked) {
+            setIsPom(true);
+        }
+    };
+
     async function handleSubmit(e) {
         e.preventDefault();
         setMessage(""); setError(""); setLoading(true);
@@ -47,7 +57,8 @@ function AddBrand() {
                 brand_name: brandName.trim(),
                 generic_id: selectedGenericId ? Number(selectedGenericId) : null,
                 is_controlled: isControlled,
-                reorder_level: Number(reorderLevel) // Using dynamic reorder level
+                is_pom: isPom,
+                reorder_level: Number(reorderLevel)
             };
 
             await apiPost("/stock/products", data);
@@ -99,7 +110,6 @@ function AddBrand() {
                     />
                 </div>
 
-                {/* NEW: Reorder Level Input */}
                 <div style={{ marginBottom: '16px' }}>
                     <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500' }}>Reorder Level (Alert Threshold)</label>
                     <input
@@ -111,17 +121,32 @@ function AddBrand() {
                     />
                 </div>
 
-                <div style={{ marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <input
-                        type="checkbox"
-                        id="controlled"
-                        checked={isControlled}
-                        onChange={(e) => setIsControlled(e.target.checked)}
-                        style={{ width: '20px', height: '20px', cursor: 'pointer' }}
-                    />
-                    <label htmlFor="controlled" style={{ fontWeight: '600', color: isControlled ? '#c53030' : '#4a5568', cursor: 'pointer' }}>
-                        Controlled Substance (DDA)
-                    </label>
+                <div style={{ marginBottom: '24px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <input
+                            type="checkbox"
+                            id="pom"
+                            checked={isPom}
+                            onChange={(e) => setIsPom(e.target.checked)}
+                            style={{ width: '20px', height: '20px', cursor: 'pointer' }}
+                        />
+                        <label htmlFor="pom" style={{ fontWeight: '600', color: isPom ? '#3182ce' : '#4a5568', cursor: 'pointer' }}>
+                            Prescription Only Medicine (POM)
+                        </label>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <input
+                            type="checkbox"
+                            id="controlled"
+                            checked={isControlled}
+                            onChange={handleControlledChange}
+                            style={{ width: '20px', height: '20px', cursor: 'pointer' }}
+                        />
+                        <label htmlFor="controlled" style={{ fontWeight: '600', color: isControlled ? '#c53030' : '#4a5568', cursor: 'pointer' }}>
+                            Controlled Substance (DDA)
+                        </label>
+                    </div>
                 </div>
 
                 <div style={{ display: 'flex', gap: '12px' }}>

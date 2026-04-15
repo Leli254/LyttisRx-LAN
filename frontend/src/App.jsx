@@ -1,5 +1,4 @@
 import { Routes, Route, Navigate } from "react-router-dom";
-
 import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
 import Login from "./pages/Login";
@@ -26,43 +25,35 @@ import EditSupplier from "./pages/EditSupplier";
 import AddSupplier from "./pages/AddSupplier";
 import SalesReports from "./pages/SalesReports";
 import AdminSettings from "./pages/AdminSettings";
+import AccountSettings from "./pages/AccountSettings";
 
-// Helper to safely get localStorage value
-const getLocalStorageItem = (key) => {
-    if (typeof window !== 'undefined' && window.localStorage) {
-        return localStorage.getItem(key);
-    }
-    return null;
+// Helper to check Auth status
+const isAuthenticated = () => !!localStorage.getItem("access_token");
+
+// ✅ ALIGNED: Use "role" to match Login.jsx storage key
+const getRole = () => {
+    const r = localStorage.getItem("role");
+    return r ? r.toLowerCase() : null;
 };
 
-// Protected Route Guard (any logged-in user)
 function ProtectedRoute({ children }) {
-    const token = getLocalStorageItem("access_token");
-    return token ? children : <Navigate to="/login" replace />;
+    return isAuthenticated() ? children : <Navigate to="/login" replace />;
 }
 
-// Admin-only Route Guard
 function AdminRoute({ children }) {
-    const token = getLocalStorageItem("access_token");
-    const role = getLocalStorageItem("user_role");
-
-    if (!token) return <Navigate to="/login" replace />;
-    if (role !== "admin") return <Navigate to="/dashboard" replace />;
-
-    return children;
+    if (!isAuthenticated()) return <Navigate to="/login" replace />;
+    // Now correctly checks "role" key from localStorage
+    return getRole() === "admin" ? children : <Navigate to="/dashboard" replace />;
 }
 
-// Public-only Route Guard (redirect to dashboard if already logged in)
 function AuthRoute({ children }) {
-    const token = getLocalStorageItem("access_token");
-    return token ? <Navigate to="/dashboard" replace /> : children;
+    return isAuthenticated() ? <Navigate to="/dashboard" replace /> : children;
 }
 
 function App() {
     return (
         <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
             <Navbar />
-
             <div style={{ flex: 1, paddingBottom: '40px' }}>
                 <Routes>
                     <Route path="/login" element={<AuthRoute><Login /></AuthRoute>} />
@@ -71,7 +62,7 @@ function App() {
                     <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
                     <Route path="/add-stock" element={<ProtectedRoute><AddStock /></ProtectedRoute>} />
                     <Route path="/sell-stock" element={<ProtectedRoute><SellStock /></ProtectedRoute>} />
-                    <Route path="/audit" element={<ProtectedRoute><Audit /></ProtectedRoute>} />
+
                     <Route path="/stock/list" element={<ProtectedRoute><ListStock /></ProtectedRoute>} />
                     <Route path="/alerts" element={<ProtectedRoute><Alerts /></ProtectedRoute>} />
                     <Route path="/add-generic" element={<ProtectedRoute><AddGeneric /></ProtectedRoute>} />
@@ -87,27 +78,18 @@ function App() {
                     <Route path="/add-supplier" element={<ProtectedRoute><AddSupplier /></ProtectedRoute>} />
                     <Route path="/manage/suppliers" element={<ProtectedRoute><SuppliersList /></ProtectedRoute>} />
                     <Route path="/edit-supplier/:id" element={<ProtectedRoute><EditSupplier /></ProtectedRoute>} />
+                    <Route path="/account-settings" element={<ProtectedRoute><AccountSettings /></ProtectedRoute>} />
 
-                    {/* DDA Ledger - Admin only */}
+                    {/* Admin Only Routes */}
+                    <Route path="/audit" element={<AdminRoute><Audit /></AdminRoute>} />
                     <Route path="/dda-ledger" element={<AdminRoute><DDARegister /></AdminRoute>} />
-
-                    {/* Admin-only routes */}
                     <Route path="/checklist" element={<AdminRoute><DispensaryChecklist /></AdminRoute>} />
                     <Route path="/manage-users" element={<AdminRoute><UserManagement /></AdminRoute>} />
                     <Route path="/admin-settings" element={<AdminRoute><AdminSettings /></AdminRoute>} />
 
-                    {/* Catch-all route - redirect based on auth status */}
-                    <Route
-                        path="*"
-                        element={
-                            getLocalStorageItem("access_token")
-                                ? <Navigate to="/dashboard" replace />
-                                : <Navigate to="/login" replace />
-                        }
-                    />
+                    <Route path="*" element={<Navigate to={isAuthenticated() ? "/dashboard" : "/login"} replace />} />
                 </Routes>
             </div>
-
             <Footer />
         </div>
     );

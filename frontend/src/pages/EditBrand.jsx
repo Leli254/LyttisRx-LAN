@@ -11,6 +11,7 @@ export default function EditBrand() {
     const [selectedGenericId, setSelectedGenericId] = useState("");
     const [reorderLevel, setReorderLevel] = useState(10);
     const [isControlled, setIsControlled] = useState(false);
+    const [isPom, setIsPom] = useState(false);
 
     // Data State
     const [generics, setGenerics] = useState([]);
@@ -22,7 +23,6 @@ export default function EditBrand() {
         const loadData = async () => {
             try {
                 setLoading(true);
-                // Fetch the specific brand and the full list of generics
                 const [brandData, genericsData] = await Promise.all([
                     apiGet(`/stock/products/${id}`),
                     apiGet("/stock/generics")
@@ -32,6 +32,7 @@ export default function EditBrand() {
                 setSelectedGenericId(brandData.generic_id || "");
                 setReorderLevel(brandData.reorder_level);
                 setIsControlled(brandData.is_controlled);
+                setIsPom(brandData.is_pom);
                 setGenerics(genericsData || []);
             } catch (err) {
                 setError("Could not load brand details. It may have been deleted.");
@@ -41,6 +42,11 @@ export default function EditBrand() {
         };
         loadData();
     }, [id]);
+
+    const handleDdaChange = (val) => {
+        setIsControlled(val);
+        if (val) setIsPom(true); // Auto-select POM if DDA is selected
+    };
 
     const handleSave = async (e) => {
         e.preventDefault();
@@ -52,11 +58,12 @@ export default function EditBrand() {
                 brand_name: brandName,
                 generic_id: selectedGenericId ? Number(selectedGenericId) : null,
                 reorder_level: Number(reorderLevel),
-                is_controlled: isControlled
+                is_controlled: isControlled,
+                is_pom: isPom
             };
 
             await apiPut(`/stock/products/${id}`, payload);
-            navigate("/manage/brands"); // Redirect back to list
+            navigate("/manage/brands");
         } catch (err) {
             setError(err.response?.data?.detail || "Failed to update brand.");
         } finally {
@@ -110,17 +117,32 @@ export default function EditBrand() {
                     />
                 </div>
 
-                <div style={{ marginBottom: '30px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <input
-                        type="checkbox"
-                        id="is_controlled"
-                        checked={isControlled}
-                        onChange={(e) => setIsControlled(e.target.checked)}
-                        style={{ width: '20px', height: '20px' }}
-                    />
-                    <label htmlFor="is_controlled" style={{ fontWeight: 'bold', color: isControlled ? '#c53030' : '#4a5568' }}>
-                        Controlled Substance (DDA)
-                    </label>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <input
+                            type="checkbox"
+                            id="is_pom"
+                            checked={isPom}
+                            onChange={(e) => setIsPom(e.target.checked)}
+                            style={{ width: '18px', height: '18px' }}
+                        />
+                        <label htmlFor="is_pom" style={{ fontWeight: 'bold', color: '#4a5568' }}>
+                            Prescription Only Medicine (POM)
+                        </label>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <input
+                            type="checkbox"
+                            id="is_controlled"
+                            checked={isControlled}
+                            onChange={(e) => handleDdaChange(e.target.checked)}
+                            style={{ width: '18px', height: '18px' }}
+                        />
+                        <label htmlFor="is_controlled" style={{ fontWeight: 'bold', color: isControlled ? '#c53030' : '#4a5568' }}>
+                            Controlled Substance (DDA)
+                        </label>
+                    </div>
                 </div>
 
                 <div style={{ display: 'flex', gap: '12px' }}>
@@ -136,7 +158,6 @@ export default function EditBrand() {
     );
 }
 
-// Styling
 const formStyle = { background: '#f7fafc', padding: '30px', borderRadius: '12px', border: '1px solid #e2e8f0' };
 const labelStyle = { display: 'block', fontWeight: 'bold', marginBottom: '8px', color: '#4a5568' };
 const inputStyle = { width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e0', boxSizing: 'border-box' };

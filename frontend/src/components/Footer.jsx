@@ -4,6 +4,13 @@ import React from "react";
 export default function Footer() {
     const year = new Date().getFullYear();
 
+    // Defensive navigation handler to prevent default event bubbling issues
+    const handleExternalLink = (e) => {
+        // We let the default behavior happen but ensure it doesn't propagate
+        // to any parent React Router listeners
+        e.stopPropagation();
+    };
+
     return (
         <footer style={footerStyle}>
             <div style={containerStyle}>
@@ -13,18 +20,12 @@ export default function Footer() {
                 </div>
 
                 <div style={sectionStyle}>
-                    &copy; {year} Pharmacy Management System
+                    &copy; {year} LyttisRx Pharmacy Management System
                 </div>
 
                 <div style={sectionStyle}>
-                    Powered by <a
-                        href="https://github.com/Leli254"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={linkStyle}
-                    >
-                        Leli254
-                    </a>
+                    Powered by Lyttis.com
+                
                 </div>
             </div>
         </footer>
@@ -36,9 +37,10 @@ const footerStyle = {
     background: '#1a202c',
     color: '#edf2f7',
     padding: '12px 0',
-    fontSize: '13px',
+    fontSize: '12px', // Slightly smaller for a cleaner look
     borderTop: '2px solid #3182ce',
-    marginTop: 'auto'
+    marginTop: 'auto',
+    flexShrink: 0 // Prevents the footer from squishing in flex layouts
 };
 
 const containerStyle = {
@@ -47,7 +49,7 @@ const containerStyle = {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: '0 20px',
+    padding: '0 2rem',
     flexWrap: 'wrap',
     gap: '10px'
 };
@@ -63,11 +65,12 @@ const statusDot = {
     width: '8px',
     backgroundColor: '#48bb78',
     borderRadius: '50%',
-    display: 'inline-block'
+    display: 'inline-block',
+    boxShadow: '0 0 5px #48bb78' // Gives the dot a subtle "active" glow
 };
 
 const linkStyle = {
     color: '#63b3ed',
     textDecoration: 'none',
-    fontWeight: 'bold'
+    fontWeight: '600'
 };

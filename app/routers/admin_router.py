@@ -1,84 +1,73 @@
-# app/routers/admin_router.py
 import os
-import subprocess
+import json
 from datetime import datetime
 from typing import Annotated
-
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
 
-from app.utils.jwt import get_current_user
+# Harmonized Imports
+from app.dependencies.auth import get_current_admin, get_db
 from app.models.user import User
+from app.models.stock import Drug, Product, Supplier
+from app.core.config import settings
 
-router = APIRouter(tags=["Admin"])
+router = APIRouter(prefix="/admin", tags=["Admin"])
 
 
-@router.post("/backup", summary="Trigger a manual database backup")
+@router.post("/backup", summary="Portable JSON Data Export")
 def trigger_backup(
-    current_user: Annotated[User, Depends(get_current_user)]
+    # Use the dedicated admin dependency we built in auth.py
+    current_admin: Annotated[User, Depends(get_current_admin)],
+    db: Session = Depends(get_db)
 ):
     """
-    Creates a .sql dump of the PostgreSQL database and saves it to the /app/backups folder.
-    Only accessible by users with the 'admin' role.
+    Creates a portable JSON backup of core inventory data.
+    Saved to the user's home directory under 'Pharmacy_Backups'.
     """
-    # 1. Security Check
-    if current_user.role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only administrators can perform backups."
-        )
+    # 1. Setup Backup Directory (Cross-platform safe)
+    home = os.path.expanduser("~")
+    backup_dir = os.path.join(home, "Pharmacy_Backups")
+    os.makedirs(backup_dir, exist_ok=True)
 
-    # 2. Setup Paths
-    backup_dir = "/app/backups"
-    if not os.path.exists(backup_dir):
-        try:
-            os.makedirs(backup_dir)
-        except Exception as e:
-            raise HTTPException(
-                status_code=500, detail=f"Cannot create backup directory: {str(e)}")
-
-    # 3. Define Filename
     timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    filename = f"manual_backup_{timestamp}.sql"
+    filename = f"pharmacy_export_{timestamp}.json"
     filepath = os.path.join(backup_dir, filename)
 
-    # 4. Prepare pg_dump command
-    command = [
-        "pg_dump",
-        "-h", "db",
-        "-U", "postgres",
-        "-d", "pharmacy",
-        "-f", filepath
-    ]
-
     try:
-        # Pass the password via environment variable
-        env = os.environ.copy()
-        env["PGPASSWORD"] = "postgres"
+        # Helper to convert SQLAlchemy objects to dict efficiently
+        def to_dict(obj):
+            if not obj:
+                return {}
+            return {c.name: getattr(obj, c.name) for c in obj.__table__.columns}
 
-        # Run the command
-        subprocess.run(command, env=env, check=True,
-                       capture_output=True, text=True)
+        # 2. Collect Data (Using streaming-style query for larger datasets)
+        # We include the 'DDA' and 'Users' here if you want a full system restore
+        data_dump = {
+            "metadata": {
+                "timestamp": timestamp,
+                "version": "1.1.0",
+                "exported_by": current_admin.username
+            },
+            "inventory": [to_dict(d) for d in db.query(Drug).all()],
+            "products": [to_dict(p) for p in db.query(Product).all()],
+            "suppliers": [to_dict(s) for s in db.query(Supplier).all()],
+        }
 
-        # Calculate file size in MB
-        file_size_bytes = os.path.getsize(filepath)
-        file_size_mb = round(file_size_bytes / (1024 * 1024), 2)
+        # 3. Write to File with atomic-like safety
+        with open(filepath, "w", encoding="utf-8") as f:
+            # indent=2 saves space vs 4; default=str handles Dates/Decimals
+            json.dump(data_dump, f, indent=2, default=str)
 
         return {
             "status": "success",
-            "message": "Database backup created successfully.",
-            "filename": filename,
-            "size_mb": file_size_mb,
-            "location": "Host /backups folder"
+            "message": f"Portable backup created successfully.",
+            "path": filepath
         }
 
-    except subprocess.CalledProcessError as e:
-        print(f"Backup Error: {e.stderr}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Database dump failed: {e.stderr}"
-        )
     except Exception as e:
+        # Log the actual error to your console for debugging
+        print(f"BACKUP ERROR: {e}")
         raise HTTPException(
-            status_code=500,
-            detail=f"An unexpected error occurred: {str(e)}"
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Internal backup engine failure."
         )

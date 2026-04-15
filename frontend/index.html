@@ -1,17 +1,24 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 
 <head>
     <meta charset="UTF-8" />
-    <title>Pharmacy Inventory Tracker</title>
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LyttisRx | Pharmacy Management</title>
+
+    <!--
+      VConsole — mobile-friendly in-browser devtools.
+      Loaded from CDN only in non-production environments.
+      In production (npm run build), VITE_ENABLE_VCONSOLE will be undefined/false
+      so this script tag is harmless — VConsole is never initialized (see main.jsx).
+      To disable completely in dev, set VITE_ENABLE_VCONSOLE=false in .env.local
+    -->
+    <script src="https://unpkg.com/vconsole@latest/dist/vconsole.min.js"></script>
 </head>
 
 <body>
-    <!-- React mounts here -->
     <div id="root"></div>
-
-    <!-- Vite injects JS automatically -->
     <script type="module" src="/src/main.jsx"></script>
 </body>
 

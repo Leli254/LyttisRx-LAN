@@ -1,202 +1,198 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useMemo } from "react";
 import {
-    LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
-    ResponsiveContainer, Legend, PieChart, Pie, Cell
+    XAxis, YAxis, CartesianGrid, Tooltip,
+    ResponsiveContainer, PieChart, Pie, Cell, AreaChart, Area
 } from "recharts";
+import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../api/api";
+
+// --- UTILS & CONSTANTS ---
+const COLORS = ["#3182ce", "#38a169", "#d69e2e", "#e53e3e", "#805ad5"];
+const DATE_PRESETS = [
+    { label: "Today", days: 0 },
+    { label: "Yesterday", days: 1 },
+    { label: "Last 7 Days", days: 7 },
+    { label: "This Month", days: 30 },
+];
+
+const formatCurrency = (val) => `KES ${Number(val || 0).toLocaleString()}`;
+
+/**
+ * Helper to download PDF blobs from the API
+ */
+const downloadPDF = async (endpoint, filename) => {
+    try {
+        const token = localStorage.getItem('access_token');
+        const baseUrl = import.meta.env.VITE_API_URL || "";
+        const fullUrl = `${baseUrl}${endpoint}`;
+
+        const response = await fetch(fullUrl, {
+            method: 'GET',
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Accept': 'application/pdf'
+            }
+        });
+
+        if (!response.ok) throw new Error('Failed to generate PDF report');
+
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+
+        // Open in new tab or download
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+
+        // Cleanup
+        setTimeout(() => {
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+        }, 100);
+    } catch (err) {
+        console.error("PDF Export Error:", err);
+        alert("Could not generate PDF. Please check backend connection.");
+    }
+};
+
+// --- CUSTOM HOOK: SALES INTELLIGENCE ---
+function useSalesIntelligence(filters, isAdmin) {
+    const path = isAdmin ? "/analytics/admin/overview" : "/analytics/my-sales";
+
+    return useQuery({
+        queryKey: ["sales-intelligence", filters, isAdmin],
+        queryFn: async () => {
+            const params = new URLSearchParams();
+            if (filters.user_id) params.append("user_id", filters.user_id);
+            params.append("start_date", filters.start_date);
+            params.append("end_date", filters.end_date);
+
+            return await apiGet(`${path}?${params.toString()}`);
+        },
+        placeholderData: (previousData) => previousData,
+        staleTime: 60000,
+    });
+}
 
 export default function SalesReports() {
     const role = localStorage.getItem("user_role");
     const isAdmin = role === "admin";
+    const todayStr = new Date().toISOString().split('T')[0];
 
-    const [stats, setStats] = useState({
-        revenue: 0,
-        profit: 0,
-        transaction_count: 0,
-        chart_data: [],
-        pie_data: [],
-        records: []
-    });
-    const [users, setUsers] = useState([]);
     const [filters, setFilters] = useState({
         user_id: "",
-        start_date: new Date().toISOString().split('T')[0],
-        end_date: new Date().toISOString().split('T')[0]
+        start_date: todayStr,
+        end_date: todayStr,
     });
 
-    const COLORS = ["#3182ce", "#38a169", "#d69e2e", "#e53e3e", "#805ad5"];
+    const { data: stats, isLoading, isError, refetch } = useSalesIntelligence(filters, isAdmin);
 
-    const fetchUsers = async () => {
-        try {
-            const data = await apiGet("/auth/users");
-            setUsers(data);
-        } catch (err) {
-            console.error("Error fetching users", err);
-        }
-    };
+    const intelligence = useMemo(() => {
+        if (!stats) return { atv: 0, profitMargin: 0 };
+        const revenue = stats.revenue || 0;
+        const txCount = stats.transaction_count || stats.count || 0;
+        const profit = stats.profit || 0;
 
-    const handleFilter = async () => {
-        const path = isAdmin ? "/analytics/admin/overview" : "/analytics/my-sales";
-        const params = new URLSearchParams();
-        if (filters.user_id && filters.user_id !== "") {
-            params.append("user_id", filters.user_id);
-        }
-        params.append("start_date", filters.start_date);
-        params.append("end_date", filters.end_date);
-
-        try {
-            const data = await apiGet(`${path}?${params.toString()}`);
-            setStats(data);
-        } catch (err) {
-            console.error("Error fetching analytics", err);
-        }
-    };
-
-    const handleReprint = async (txId) => {
-        try {
-            const responseData = await apiGet(`/audit/reprint/${txId}`, null, { responseType: 'blob' });
-            const blob = new Blob([responseData], { type: 'application/pdf' });
-            const url = window.URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.setAttribute('download', `Receipt_${txId}.pdf`);
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            window.URL.revokeObjectURL(url);
-        } catch (err) {
-            console.error("Reprint failed:", err);
-            alert("Failed to reprint receipt");
-        }
-    };
-
-    const handleExport = async (format) => {
-        const params = new URLSearchParams();
-        params.append("format", format);
-        if (filters.user_id) params.append("user_id", filters.user_id);
-        params.append("start_date", filters.start_date);
-        params.append("end_date", filters.end_date);
-
-        try {
-            // Ensure your apiGet is configured to handle the third argument (options) for blobs
-            const responseData = await apiGet(`/analytics/export-report?${params.toString()}`, null, { responseType: 'blob' });
-            const blob = new Blob([responseData], {
-                type: format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            });
-            const url = window.URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.setAttribute('download', `Sales_Report_${filters.start_date}.${format === 'pdf' ? 'pdf' : 'xlsx'}`);
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            window.URL.revokeObjectURL(url);
-        } catch (err) {
-            console.error("Export failed", err);
-            alert("Failed to export report");
-        }
-    };
-
-    useEffect(() => {
-        const initDashboard = async () => {
-            if (isAdmin) {
-                await fetchUsers();
-            }
-            await handleFilter();
+        return {
+            atv: txCount > 0 ? revenue / txCount : 0,
+            profitMargin: revenue > 0 ? (profit / revenue) * 100 : 0,
         };
-        initDashboard();
-    }, []);
+    }, [stats]);
+
+    const handlePreset = (days) => {
+        const now = new Date();
+        const end = now.toISOString().split('T')[0];
+        const start = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+        setFilters(prev => ({ ...prev, start_date: start, end_date: end }));
+    };
+
+    const handleExportPDF = () => {
+        const params = new URLSearchParams({
+            format: "pdf", // Explicitly requesting PDF
+            start_date: filters.start_date,
+            end_date: filters.end_date
+        });
+
+        downloadPDF(`/api/analytics/export-report?${params.toString()}`, `Sales_Report_${filters.start_date}.pdf`);
+    };
+
+    if (isError) return <div style={errorState}>Error loading intelligence data. <button onClick={() => refetch()}>Retry</button></div>;
 
     return (
         <div style={containerStyle}>
             <header style={headerStyle}>
-                <h2>{isAdmin ? "Admin Sales Dashboard" : "My Sales Overview"}</h2>
-                <div style={filterBar}>
-                    {isAdmin && (
-                        <select
-                            style={inputStyle}
-                            value={filters.user_id}
-                            onChange={e => setFilters({ ...filters, user_id: e.target.value })}
-                        >
-                            <option value="">All Users</option>
-                            {users.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
-                        </select>
-                    )}
-                    <input
-                        type="date"
-                        style={inputStyle}
-                        value={filters.start_date}
-                        onChange={e => setFilters({ ...filters, start_date: e.target.value })}
-                    />
-                    <input
-                        type="date"
-                        style={inputStyle}
-                        value={filters.end_date}
-                        onChange={e => setFilters({ ...filters, end_date: e.target.value })}
-                    />
-                    <button onClick={handleFilter} style={btnStyle}>Apply Filters</button>
+                <div>
+                    <h2 style={titleStyle}>{isAdmin ? "Pharmacy Intelligence" : "My Performance"}</h2>
+                    <p style={subtitleStyle}>Interactive data visualization and records</p>
+                </div>
 
-                    {/* Admin Export Buttons */}
-                    {isAdmin && (
-                        <>
-                            <button onClick={() => handleExport('pdf')} style={{ ...btnStyle, backgroundColor: '#e53e3e' }}>
-                                📥 Export PDF
-                            </button>
-                            <button onClick={() => handleExport('excel')} style={{ ...btnStyle, backgroundColor: '#38a169' }}>
-                                📊 Export Excel
-                            </button>
-                        </>
-                    )}
+                <div style={filterPanel}>
+                    <div style={presetGroup}>
+                        {DATE_PRESETS.map(p => {
+                            const isSelected = filters.start_date === new Date(new Date().getTime() - p.days * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+                            return (
+                                <button key={p.label} onClick={() => handlePreset(p.days)} style={isSelected ? activePresetBtn : presetBtn}>
+                                    {p.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <div style={inputGroup}>
+                        <div style={dateInputWrapper}>
+                            <span style={inputLabel}>From:</span>
+                            <input type="date" value={filters.start_date} onChange={e => setFilters({ ...filters, start_date: e.target.value })} style={inputStyle} />
+                        </div>
+                        <div style={dateInputWrapper}>
+                            <span style={inputLabel}>To:</span>
+                            <input type="date" value={filters.end_date} onChange={e => setFilters({ ...filters, end_date: e.target.value })} style={inputStyle} />
+                        </div>
+                    </div>
                 </div>
             </header>
 
+            {/* KPI Section */}
             <div style={statsGrid}>
-                <div style={card}>
-                    <span style={label}>Total Revenue</span>
-                    <h3 style={val}>KES {stats.revenue?.toLocaleString() || 0}</h3>
-                </div>
-                {isAdmin && (
-                    <div style={{ ...card, borderLeft: "4px solid #38a169" }}>
-                        <span style={label}>Gross Profit</span>
-                        <h3 style={{ ...val, color: "#38a169" }}>KES {stats.profit?.toLocaleString() || 0}</h3>
-                    </div>
-                )}
-                <div style={card}>
-                    <span style={label}>Transactions</span>
-                    <h3 style={val}>{stats.transaction_count || stats.count || 0}</h3>
-                </div>
+                <KPIItem label="Total Revenue" value={formatCurrency(stats?.revenue)} color="#3182ce" loading={isLoading} />
+                {isAdmin && <KPIItem label="Gross Profit" value={formatCurrency(stats?.profit)} color="#38a169" loading={isLoading} />}
+                <KPIItem label="Avg. Sale (ATV)" value={formatCurrency(intelligence.atv)} color="#805ad5" loading={isLoading} />
+                <KPIItem label="Total Transactions" value={stats?.transaction_count || stats?.count || 0} color="#718096" loading={isLoading} />
             </div>
 
+            {/* Chart Section */}
             <div style={chartsWrapper}>
-                <div style={{ ...chartCard, flex: 2, minWidth: "300px" }}>
-                    <h4 style={chartTitle}>Revenue Trend</h4>
-                    <div style={responsiveContainerFix}>
+                <div style={{ ...chartCard, flex: 2, minWidth: '300px' }}>
+                    <h4 style={chartTitle}>Revenue Performance Trend</h4>
+                    <div style={chartContainer}>
                         <ResponsiveContainer width="100%" height="100%">
-                            <LineChart data={stats.chart_data}>
-                                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                                <XAxis dataKey="date" fontSize={12} />
-                                <YAxis fontSize={12} />
-                                <Tooltip />
-                                <Legend />
-                                <Line type="monotone" dataKey="sales" stroke="#3182ce" strokeWidth={3} dot={{ r: 4 }} name="Revenue (KES)" />
-                            </LineChart>
+                            <AreaChart data={stats?.chart_data || []}>
+                                <defs>
+                                    <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
+                                        <stop offset="5%" stopColor="#3182ce" stopOpacity={0.15} />
+                                        <stop offset="95%" stopColor="#3182ce" stopOpacity={0} />
+                                    </linearGradient>
+                                </defs>
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                <XAxis dataKey="date" fontSize={11} tickLine={false} axisLine={false} tick={{ fill: '#64748b' }} />
+                                <YAxis fontSize={11} tickLine={false} axisLine={false} tick={{ fill: '#64748b' }} />
+                                <Tooltip contentStyle={tooltipStyle} />
+                                <Area type="monotone" dataKey="sales" stroke="#3182ce" fillOpacity={1} fill="url(#colorSales)" strokeWidth={3} name="Revenue" />
+                            </AreaChart>
                         </ResponsiveContainer>
                     </div>
                 </div>
 
-                {isAdmin && stats.pie_data?.length > 0 && (
-                    <div style={{ ...chartCard, flex: 1, minWidth: "300px" }}>
-                        <h4 style={chartTitle}>Top 5 Profit by Brand</h4>
-                        <div style={responsiveContainerFix}>
+                {isAdmin && (
+                    <div style={{ ...chartCard, flex: 1, minWidth: '300px' }}>
+                        <h4 style={chartTitle}>Profit Contribution by Brand</h4>
+                        <div style={chartContainer}>
                             <ResponsiveContainer width="100%" height="100%">
                                 <PieChart>
-                                    <Pie data={stats.pie_data} innerRadius={60} outerRadius={80} paddingAngle={5} dataKey="value">
-                                        {stats.pie_data.map((entry, index) => (
-                                            <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                        ))}
+                                    <Pie data={stats?.pie_data || []} innerRadius={60} outerRadius={85} paddingAngle={8} dataKey="value" stroke="none">
+                                        {stats?.pie_data?.map((_, index) => <Cell key={index} fill={COLORS[index % COLORS.length]} />)}
                                     </Pie>
                                     <Tooltip />
-                                    <Legend />
                                 </PieChart>
                             </ResponsiveContainer>
                         </div>
@@ -204,76 +200,81 @@ export default function SalesReports() {
                 )}
             </div>
 
-            <div style={{ marginTop: "2rem" }}>
-                <h3 style={{ color: "#2d3748", marginBottom: "1rem" }}>Recent Records</h3>
-                <div style={tableContainerStyle}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                        <thead style={{ background: '#f8fafc' }}>
+            {/* Records Section */}
+            <section style={tableSection}>
+                <div style={tableHeader}>
+                    <h3 style={sectionTitle}>Detailed Sales Records</h3>
+                    <div style={tableActions}>
+                        <button onClick={handleExportPDF} style={exportBtn}>📄 Generate PDF Report</button>
+                    </div>
+                </div>
+                <div style={tableWrapper}>
+                    <table style={tableStyle}>
+                        <thead>
                             <tr>
                                 <th style={thStyle}>Time</th>
                                 <th style={thStyle}>Receipt #</th>
-                                <th style={thStyle}>Client</th>
-                                <th style={thStyle}>Total</th>
-                                <th style={thStyle}>Action</th>
+                                <th style={thStyle}>Client / Patient</th>
+                                <th style={thStyle}>Total Amount</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {stats.records && stats.records.length > 0 ? (
-                                stats.records.map((tx) => (
-                                    <tr key={tx.id} style={{ borderBottom: '1px solid #edf2f7' }}>
-                                        <td style={tdStyle}>{new Date(tx.timestamp).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</td>
-                                        <td style={tdStyle}>{tx.receipt_number}</td>
-                                        <td style={tdStyle}>{tx.client_name || "Walk-in"}</td>
-                                        <td style={{ ...tdStyle, fontWeight: 'bold' }}>KES {tx.total_amount?.toLocaleString()}</td>
-                                        <td style={tdStyle}>
-                                            <button onClick={() => handleReprint(tx.id)} style={actionBtnStyle}>
-                                                🖨️ Reprint PDF
-                                            </button>
-                                        </td>
-                                    </tr>
-                                ))
-                            ) : (
-                                <tr>
-                                    <td colSpan="5" style={{ padding: '20px', textAlign: 'center', color: '#a0aec0' }}>
-                                        No transaction records available.
-                                    </td>
+                            {stats?.records?.length > 0 ? stats.records.map((tx) => (
+                                <tr key={tx.id} style={trStyle}>
+                                    <td style={tdStyle}>{new Date(tx.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
+                                    <td style={{ ...tdStyle, fontWeight: 'bold' }}>{tx.receipt_number}</td>
+                                    <td style={tdStyle}>{tx.client_name || "Client"}</td>
+                                    <td style={{ ...tdStyle, fontWeight: "800", color: "#1e293b" }}>{formatCurrency(tx.total_amount)}</td>
                                 </tr>
+                            )) : (
+                                <tr><td colSpan="4" style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8' }}>No records found for this period</td></tr>
                             )}
                         </tbody>
                     </table>
                 </div>
-            </div>
+            </section>
         </div>
     );
 }
 
-// STYLES
-const containerStyle = { padding: "2rem", backgroundColor: "#f8fafc", minHeight: "100vh" };
-const headerStyle = { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "2rem", flexWrap: "wrap", gap: "1rem" };
-const filterBar = { display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" };
-const inputStyle = { padding: "10px", borderRadius: "8px", border: "1px solid #cbd5e0", fontSize: "14px" };
-const btnStyle = { padding: "10px 20px", backgroundColor: "#3182ce", color: "white", border: "none", borderRadius: "8px", fontWeight: "bold", cursor: "pointer" };
-const statsGrid = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "20px", marginBottom: "2rem" };
-const card = { padding: "1.5rem", background: "white", borderRadius: "12px", boxShadow: "0 2px 4px rgba(0,0,0,0.05)", borderLeft: "4px solid #3182ce" };
-const label = { fontSize: "14px", color: "#64748b", fontWeight: "600" };
-const val = { fontSize: "28px", margin: "10px 0 0", color: "#1e293b" };
-const chartsWrapper = { display: "flex", gap: "20px", flexWrap: "wrap", width: "100%" };
-const chartCard = { background: "white", padding: "1.5rem", borderRadius: "12px", boxShadow: "0 2px 4px rgba(0,0,0,0.05)" };
-const chartTitle = { marginBottom: '1.5rem', color: '#4a5568' };
-const responsiveContainerFix = { height: "350px", width: "100%", position: "relative" };
+const KPIItem = ({ label, value, color, loading }) => (
+    <div style={{ ...cardStyle, borderTop: `4px solid ${color}` }}>
+        <span style={labelStyle}>{label}</span>
+        <h3 style={valStyle}>{loading ? "..." : value}</h3>
+    </div>
+);
 
-const tableContainerStyle = { background: 'white', borderRadius: '12px', border: '1px solid #e2e8f0', overflow: 'hidden', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' };
-const thStyle = { padding: '12px 15px', textAlign: 'left', borderBottom: '2px solid #e2e8f0', fontSize: '11px', color: '#718096', textTransform: 'uppercase' };
-const tdStyle = { padding: '12px 15px', fontSize: '13px', color: '#2d3748' };
-
-const actionBtnStyle = {
-    padding: '8px 14px',
-    backgroundColor: '#3182ce',
-    color: 'white',
-    border: 'none',
-    borderRadius: '6px',
-    cursor: 'pointer',
-    fontSize: '12px',
-    fontWeight: 'bold',
-    boxShadow: '0 2px 4px rgba(0,0,0,0.1)'
-};
+// --- STYLING ---
+const containerStyle = { padding: "2rem", backgroundColor: "#f1f5f9", minHeight: "100vh", fontFamily: 'system-ui, sans-serif' };
+const headerStyle = { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "2.5rem", flexWrap: "wrap", gap: '1rem' };
+const titleStyle = { fontSize: "26px", fontWeight: "900", color: "#0f172a", margin: 0 };
+const subtitleStyle = { fontSize: "14px", color: "#64748b", margin: '5px 0 0 0' };
+const filterPanel = { display: "flex", flexDirection: "column", gap: "12px", alignItems: "flex-end" };
+const presetGroup = { display: "flex", gap: "10px", backgroundColor: '#e2e8f0', padding: '5px', borderRadius: '10px' };
+const presetBtn = { padding: "8px 16px", backgroundColor: "transparent", border: "none", borderRadius: "8px", fontSize: "12px", fontWeight: 'bold', cursor: "pointer", color: "#475569" };
+const activePresetBtn = { ...presetBtn, backgroundColor: "#1e293b", color: "#ffffff", boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' };
+const inputGroup = { display: "flex", gap: "15px" };
+const dateInputWrapper = { display: 'flex', alignItems: 'center', gap: '8px' };
+const inputLabel = { fontSize: '12px', fontWeight: 'bold', color: '#64748b' };
+const inputStyle = { padding: "10px", borderRadius: "8px", border: "1px solid #cbd5e0", fontSize: "13px", outline: 'none', backgroundColor: 'white' };
+const statsGrid = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "25px", marginBottom: "2.5rem" };
+const cardStyle = { padding: "1.5rem", background: "white", borderRadius: "16px", boxShadow: "0 10px 15px -3px rgba(0,0,0,0.1)" };
+const labelStyle = { fontSize: "12px", color: "#64748b", fontWeight: "800", textTransform: "uppercase" };
+const valStyle = { fontSize: "28px", fontWeight: "900", color: "#1e293b", marginTop: "10px" };
+const chartsWrapper = { display: "flex", gap: "25px", flexWrap: "wrap" };
+const chartCard = { background: "white", padding: "1.5rem", borderRadius: "20px", boxShadow: "0 10px 15px -3px rgba(0,0,0,0.05)" };
+const chartTitle = { fontSize: "16px", fontWeight: "800", color: "#1e293b", marginBottom: "1.5rem" };
+const chartContainer = { height: "320px", width: "100%" };
+const tooltipStyle = { borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' };
+const tableSection = { marginTop: "3rem" };
+const tableHeader = { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" };
+const sectionTitle = { fontSize: "20px", fontWeight: "800", color: '#0f172a' };
+const tableActions = { display: "flex", gap: "10px" };
+const tableWrapper = { background: "white", borderRadius: "16px", border: "1px solid #e2e8f0", overflow: "hidden" };
+const tableStyle = { width: "100%", borderCollapse: "collapse" };
+const thStyle = { padding: "15px 20px", textAlign: "left", backgroundColor: "#f8fafc", color: "#475569", fontSize: "12px", fontWeight: "800" };
+const tdStyle = { padding: "18px 20px", fontSize: "14px", color: "#334155", borderBottom: '1px solid #f1f5f9' };
+const trStyle = { transition: '0.2s' };
+const printBtn = { backgroundColor: "#f1f5f9", border: "1px solid #e2e8f0", padding: "8px 12px", borderRadius: "8px", cursor: "pointer", fontSize: '12px', fontWeight: 'bold' };
+const exportBtn = { padding: "10px 20px", backgroundColor: "#1e293b", color: "white", borderRadius: "10px", border: "none", cursor: "pointer", fontSize: "13px", fontWeight: 'bold' };
+const errorState = { padding: "4rem", textAlign: "center", color: "#e11d48", fontWeight: 'bold' };
