@@ -77,7 +77,7 @@ jobs:
           fi
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           # We use matrix.os so the name is 'executable-ubuntu-latest' for Linux
           name: executable-${{ matrix.os }}
@@ -146,7 +146,7 @@ jobs:
             usr
 
       - name: Upload .deb artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: deb-package
           path: pharmacy-tracker_*.deb
