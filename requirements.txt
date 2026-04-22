@@ -21,7 +21,7 @@ pyqtwebengine>=5.15.0
 python-multipart>=0.0.5       # if you ever add file uploads/forms
 
 # Needed for reports / data processing
-pandas>=2.0.0
+pandas>=3.0.2
 
 # Needed for PDF report generation
 reportlab>=4.0.0
