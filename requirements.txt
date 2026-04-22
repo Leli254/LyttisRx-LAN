@@ -7,7 +7,7 @@ sqlalchemy>=2.0.0
 alembic>=1.10.0               # optional but useful if you do migrations
 
 # Settings & env vars (your config.py uses pydantic-settings)
-pydantic-settings>=2.0.0
+pydantic-settings>=2.14.0
 
 # Authentication / JWT (you have create_access_token + likely jose/passlib)
 python-jose[cryptography]>=3.3.0
