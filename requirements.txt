@@ -15,7 +15,7 @@ passlib[bcrypt]>=1.7.4
 
 # Desktop GUI (PyQt5 + WebEngine for embedding your React app)
 pyqt5>=5.15.0
-pyqtwebengine>=5.15.0
+pyqtwebengine>=5.15.7
 
 # Optional but common / helpful
 python-multipart>=0.0.5       # if you ever add file uploads/forms
