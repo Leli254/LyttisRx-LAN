@@ -14,7 +14,7 @@ python-jose[cryptography]>=3.3.0
 passlib[bcrypt]>=1.7.4
 
 # Desktop GUI (PyQt5 + WebEngine for embedding your React app)
-pyqt5>=5.15.0
+pyqt5>=5.15.11
 pyqtwebengine>=5.15.0
 
 # Optional but common / helpful
