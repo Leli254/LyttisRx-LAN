@@ -1,6 +1,6 @@
 # Core web/API (backend server)
 fastapi>=0.100.0
-uvicorn>=0.22.0
+uvicorn>=0.45.0
 
 # Database & ORM (you're using SQLite + SQLAlchemy)
 sqlalchemy>=2.0.0
